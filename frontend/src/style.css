@@ -1452,6 +1452,27 @@ h1 > span {
   margin: 5px 0 6px;
 }
 
+/* After a failed attempt: what the new plan changed. */
+.replan-notice {
+  border-left: 3px solid var(--orange);
+  background: #fbf3e6;
+  border-radius: 0 6px 6px 0;
+  padding: 9px 12px;
+  margin: 0 0 14px;
+}
+.replan-notice strong {
+  display: block;
+  font-size: 13px;
+  color: #6b4a2a;
+}
+.replan-notice ul {
+  list-style: none;
+  padding: 0;
+  margin: 5px 0 0;
+  font-size: 11px;
+  line-height: 1.65;
+  color: #6b5a3c;
+}
 /* ---- Walking limit switch and RL method notice (M4) ---- */
 .walk-choice {
   margin: 0 0 16px;

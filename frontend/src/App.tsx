@@ -34,6 +34,7 @@ import {
 import { routeOnMap } from "./routeOnMap";
 import { debounced } from "./autoReplan";
 import { revealAttempts, type Outcome } from "./reveal";
+import { replanChange } from "./replanChange";
 import {
   api,
   clock,
@@ -298,6 +299,10 @@ export default function App() {
   }, [selected]);
   const [reload, setReload] = useState(0);
   const [failed, setFailed] = useState<string[]>([]);
+  // What the last "attempt failed" replan changed; cleared with `failed`.
+  const [change, setChange] = useState<ReturnType<typeof replanChange> | null>(
+    null,
+  );
   // Endpoints of the plan on screen; the form may already hold new ones while
   // that plan is being replaced.
   const [routeOrigin, setRouteOrigin] = useState<Endpoint>(origin);
@@ -386,6 +391,7 @@ export default function App() {
     setShownRoute(null);
     setSelectedAlternativeIndex(null);
     setFailed([]);
+    setChange(null);
     setRouteOrigin(origin);
     setRouteDestination(destination);
   }, [mode, when, offset, walk, method, origin, destination, scenario, reload]);
@@ -456,6 +462,7 @@ export default function App() {
     setError("");
     setDidPlan(true);
     setFailed([]);
+    setChange(null);
     setRevealed(null);
     setBaseline(null);
     setWider(null);
@@ -517,6 +524,7 @@ export default function App() {
     };
     try {
       const p = await api<Plan>("/replan", request, ctrl.signal);
+      setChange(replanChange(shownRoute, phase, p));
       setPlan(p);
       setShownRoute(p.primary);
       setSelectedAlternativeIndex(null);
@@ -1067,6 +1075,16 @@ export default function App() {
                   Alternatives <span>{plan.backups.length}</span>
                 </button>
               </div>
+              {change && (
+                <section className="replan-notice" role="status">
+                  <strong>{change.headline}</strong>
+                  <ul>
+                    {change.rows.map((r) => (
+                      <li key={r}>{r}</li>
+                    ))}
+                  </ul>
+                </section>
+              )}
               {plan.status === "no_plan" ? (
                 <div className="no-plan">
                   <TriangleAlert size={30} />
