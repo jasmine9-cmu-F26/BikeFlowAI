@@ -75,10 +75,12 @@ const STORIES: Story[] = [
   {
     id: "dock-commute",
     name: "The dock fills up",
-    blurb: "A Loop commute: open docks now, none when you arrive",
+    blurb: "Chinatown to Michigan Ave: open docks now, none when you arrive",
     // Times end in 6: replay decisions snap to :x6, and RL only runs on the grid.
-    when: "2021-07-13T07:56",
-    origin: "chicago:36",
+    // From 8:06 Michigan & Lake is full at every check from 8:16 to 8:36, so the
+    // outcome does not hinge on how fast the rider actually rides.
+    when: "2021-07-13T08:06",
+    origin: "chicago:42",
     destination: "chicago:52",
     walk: 5,
     method: "B3",
