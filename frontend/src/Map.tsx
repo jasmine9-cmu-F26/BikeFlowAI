@@ -404,10 +404,15 @@ export default function RideMap(props: Props) {
               radius={risk ? 6 : 4.5}
               bubblingMouseEvents={false}
               pathOptions={{
-                // Flat dots: the color alone carries the status.
-                stroke: false,
+                // Stop dots, like a transit map: the color carries the status,
+                // a thin white edge lifts it off the grey streets (CSS adds a
+                // hairline shadow through .station-dot).
+                className: "station-dot",
+                stroke: true,
+                color: "#fff",
+                weight: 1.5,
                 fillColor: COLORS[risk ?? "off"],
-                fillOpacity: risk ? 1 : 0.5,
+                fillOpacity: risk ? 1 : 0.6,
               }}
               eventHandlers={{ click: click(s) }}
             />

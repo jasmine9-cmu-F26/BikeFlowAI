@@ -15,6 +15,18 @@ setWorkerUrl(workerUrl);
 
 export const BASEMAP_STYLE = "https://tiles.openfreemap.org/styles/positron";
 
+// Labels a rider does not need: water and fountain names, highway shields,
+// airports. Street and neighborhood names stay.
+const HIDDEN_LAYERS = [
+  "waterway_line_label",
+  "water_name_point_label",
+  "water_name_line_label",
+  "highway-shield-non-us",
+  "highway-shield-us-interstate",
+  "road_shield_us",
+  "airport",
+];
+
 // The plugin adds the style's own credit line (OpenFreeMap, OpenMapTiles,
 // OpenStreetMap) to Leaflet's attribution control.
 export default function BaseMap() {
@@ -27,6 +39,11 @@ export default function BaseMap() {
       maxCanvasSize: [8192, 8192],
     });
     layer.addTo(map);
+    const gl = layer.getMaplibreMap();
+    gl.once("load", () => {
+      for (const id of HIDDEN_LAYERS)
+        if (gl.getLayer(id)) gl.setLayoutProperty(id, "visibility", "none");
+    });
     return () => {
       layer.remove();
     };

@@ -2,9 +2,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   ArrowUpDown,
+  Bike,
   ChevronLeft,
   ChevronRight,
   CircleHelp,
+  Clock3,
+  Footprints,
   Info,
   LocateFixed,
   RefreshCw,
@@ -35,6 +38,7 @@ import {
   headline,
   skipNote,
   timeline,
+  type Step,
 } from "./tripSheet";
 import {
   api,
@@ -82,7 +86,8 @@ const STORIES: Story[] = [
   {
     id: "evening-oldtown",
     name: "Full at the evening rush",
-    blurb: "Into Old Town after work: two docks now, none by the time you get there",
+    blurb:
+      "Into Old Town after work: two docks now, none by the time you get there",
     when: "2021-07-22T17:46",
     origin: "chicago:21",
     destination: "chicago:23",
@@ -135,25 +140,39 @@ const replayDate = new Intl.DateTimeFormat("en-US", {
   minute: "2-digit",
   timeZone: "America/Chicago",
 });
+// Legs carry a small icon on the rail; stations keep the map's circle / square.
+const LEG_ICON: Partial<Record<Step["kind"], typeof Bike>> = {
+  wait: Clock3,
+  walk: Footprints,
+  ride: Bike,
+};
+
 // A transit-style rail: CSS draws the line (solid on the bike, dotted on foot)
 // and the circle / square at the two stations, matching the map's pin shapes.
 function Timeline({ route }: { route: Route }) {
   return (
     <ol className="timeline">
-      {timeline(route).map((s) => (
-        <li key={s.kind} className={`step step-${s.kind}${s.low ? " low" : ""}`}>
-          <time>{s.time && s.kind !== "arrive" ? clock(s.time) : ""}</time>
-          <span className="step-mark" aria-hidden />
-          <div>
-            <strong>{s.title}</strong>
-            {s.detail && <small>{s.detail}</small>}
-          </div>
-        </li>
-      ))}
+      {timeline(route).map((s, i) => {
+        const Icon = LEG_ICON[s.kind];
+        return (
+          <li
+            key={i}
+            className={`step step-${s.kind}${Icon ? " leg" : ""}${s.low ? " low" : ""}`}
+          >
+            <time>{s.time ? clock(s.time) : ""}</time>
+            <span className="step-mark" aria-hidden>
+              {Icon && <Icon size={14} strokeWidth={2} />}
+            </span>
+            <div>
+              <strong>{s.title}</strong>
+              {s.detail && <small>{s.detail}</small>}
+            </div>
+          </li>
+        );
+      })}
     </ol>
   );
 }
-
 
 export default function App() {
   const [mode, setMode] = useState<Mode>("fixture");
@@ -576,14 +595,15 @@ export default function App() {
           undefined,
       }
     : undefined;
-  const modeChip =
+  // The header names the data in two parts: a small tag, then the moment.
+  const modeTag =
+    mode === "live" ? "Live" : mode === "fixture" ? "Example" : "Replay";
+  const modeTime =
     mode === "live"
-      ? "Live · now"
-      : mode === "fixture"
-        ? "Example data"
-        : when
-          ? `Replay · ${replayDate.format(new Date(historical(when)))}`
-          : "Replay";
+      ? "Now in Chicago"
+      : mode === "replay" && when
+        ? replayDate.format(new Date(historical(when)))
+        : "Sample data";
   const allRoutes = plan
     ? [plan.primary, ...plan.backups].filter((r): r is Route => !!r)
     : [];
@@ -606,21 +626,26 @@ export default function App() {
           </a>
         </nav>
         <div className="topbar-right">
-          <button
-            className="clock-chip"
-            onClick={() => setSettings((s) => !s)}
-            title="Change the replay time"
-          >
-            {modeChip}
-          </button>
-          <button
-            className="settings-btn"
-            aria-expanded={settings}
-            aria-controls="demo-settings"
-            onClick={() => setSettings((s) => !s)}
-          >
-            Demo settings <Settings2 size={15} />
-          </button>
+          <div className="session" role="group" aria-label="Demo data">
+            <button
+              className="clock-chip"
+              onClick={() => setSettings((s) => !s)}
+              title="Change the replay time"
+            >
+              <span className={`mode-tag mode-${mode}`}>{modeTag}</span>
+              {modeTime}
+            </button>
+            <button
+              className="settings-btn"
+              aria-expanded={settings}
+              aria-controls="demo-settings"
+              aria-label="Demo settings"
+              title="Demo settings"
+              onClick={() => setSettings((s) => !s)}
+            >
+              <Settings2 size={16} />
+            </button>
+          </div>
         </div>
         {settings && (
           <section
@@ -819,37 +844,6 @@ export default function App() {
               </table>
             </div>
           )}
-          <div className="map-bottom">
-            {/* Markers are labelled on the map; the legend only explains colors. */}
-            <div className="map-legend" aria-label="Map colors">
-              <span>
-                <i style={{ background: COLORS.ok }} />
-                {mapRoute
-                  ? "Likely there when you arrive"
-                  : `${layer === "bike" ? "Bikes" : "Open docks"} likely in ${RISK_HORIZON} min`}
-              </span>
-              <span>
-                <i style={{ background: COLORS.risk }} />
-                {mapRoute
-                  ? "Might run out by then"
-                  : `Might run out in ${RISK_HORIZON} min`}
-              </span>
-              <span>
-                <i style={{ background: COLORS.empty }} />
-                {mapRoute
-                  ? "Empty or full now"
-                  : layer === "bike"
-                    ? "Empty now"
-                    : "Full now"}
-              </span>
-              {mapRoute && (
-                <span>
-                  <i className="legend-off" />
-                  Beyond your {walk}-min walk
-                </span>
-              )}
-            </div>
-          </div>
         </section>
         <div className="trip-column">
           <section className="search-card" aria-label="Your trip">
@@ -913,7 +907,9 @@ export default function App() {
             </form>
             {!didPlan && mode === "replay" && health?.replay_data_ready && (
               <div className="story-list">
-                <span className="eyebrow">Or try a real moment from summer 2021</span>
+                <span className="eyebrow">
+                  Or try a real moment from summer 2021
+                </span>
                 {STORIES.map((s) => (
                   <button key={s.id} onClick={() => applyStory(s.id)}>
                     <span>
@@ -992,7 +988,8 @@ export default function App() {
                     <span> min</span>
                   </h2>
                   <p className="route-arrive">
-                    {goWord(shownRoute)}, arrive {clock(arrivalTime(shownRoute))}
+                    {goWord(shownRoute)}, arrive{" "}
+                    {clock(arrivalTime(shownRoute))}
                   </p>
                   <Timeline route={shownRoute} />
                   {mode === "replay" && !revealed && (
@@ -1157,27 +1154,59 @@ export default function App() {
         />
       )}
       <footer className="site-footer">
-        <span>
-          BIKEFLOW AI <b> / </b> DIVVY · CHICAGO
-        </span>
-        <details>
-          <summary>Data sources &amp; important information</summary>
-          <p>
-            City of Chicago historical station data · Official Divvy trips and
-            GBFS · OpenStreetMap contributors. Probabilities are estimates from
-            summer 2021 models. Availability is not guaranteed.
-          </p>
-          <p>
-            This site provides applications using data that has been modified
-            for use from its original source, www.cityofchicago.org, the
-            official website of the City of Chicago. The City of Chicago makes
-            no claims as to the content, accuracy, timeliness, or completeness
-            of any of the data provided at this site. The data provided at this
-            site is subject to change at any time. It is understood that the
-            data provided at this site is being used at one’s own risk.
-          </p>
-        </details>
-        <span>Estimates, never a reservation.</span>
+        {/* Markers are labelled on the map; the legend only explains colors. */}
+        <div className="map-legend" aria-label="Map colors">
+          <span>
+            <i style={{ background: COLORS.ok }} />
+            {mapRoute
+              ? "Likely there when you arrive"
+              : `${layer === "bike" ? "Bikes" : "Open docks"} likely in ${RISK_HORIZON} min`}
+          </span>
+          <span>
+            <i style={{ background: COLORS.risk }} />
+            {mapRoute
+              ? "Might run out by then"
+              : `Might run out in ${RISK_HORIZON} min`}
+          </span>
+          <span>
+            <i style={{ background: COLORS.empty }} />
+            {mapRoute
+              ? "Empty or full now"
+              : layer === "bike"
+                ? "Empty now"
+                : "Full now"}
+          </span>
+          {mapRoute && (
+            <span>
+              <i className="legend-off" />
+              Beyond your {walk}-min walk
+            </span>
+          )}
+        </div>
+        <div className="footer-meta">
+          <span>Estimates, never a reservation</span>
+          <details className="data-sources">
+            <summary>Data sources</summary>
+            <div className="data-pop">
+              <p>
+                City of Chicago historical station data · Official Divvy trips
+                and GBFS · OpenStreetMap contributors. Probabilities are
+                estimates from summer 2021 models. Availability is not
+                guaranteed.
+              </p>
+              <p>
+                This site provides applications using data that has been
+                modified for use from its original source,
+                www.cityofchicago.org, the official website of the City of
+                Chicago. The City of Chicago makes no claims as to the content,
+                accuracy, timeliness, or completeness of any of the data
+                provided at this site. The data provided at this site is subject
+                to change at any time. It is understood that the data provided
+                at this site is being used at one’s own risk.
+              </p>
+            </div>
+          </details>
+        </div>
       </footer>
     </div>
   );

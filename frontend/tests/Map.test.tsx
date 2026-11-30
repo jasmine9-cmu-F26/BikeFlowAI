@@ -276,12 +276,14 @@ describe("trip markers", () => {
     expect(far.pathOptions.fillOpacity).toBeLessThan(1);
   });
 
-  it("draws stations as flat dots, with no ring or extra circle", () => {
+  it("draws stations as stop dots: a thin white edge, no thick ring or extra circle", () => {
     render();
     expect(layers.circles).toHaveLength(0);
-    expect(layers.markers.every((p) => p.pathOptions.stroke === false)).toBe(
-      true,
-    );
+    for (const p of layers.markers) {
+      expect(p.pathOptions).toMatchObject({ stroke: true, color: "#fff" });
+      expect(p.pathOptions.weight).toBeLessThanOrEqual(2);
+      expect(p.pathOptions.className).toBe("station-dot");
+    }
   });
 
   it("says on the map why a named station was skipped", () => {
