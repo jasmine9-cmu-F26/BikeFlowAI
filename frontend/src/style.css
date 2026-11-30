@@ -2445,6 +2445,8 @@ nav a:hover,
 .timeline .leg strong {
   font-size: 13.5px;
   font-weight: 500;
+  /* Same height as .step-icon, so the icon centers on this line. */
+  line-height: 19px;
   color: #4f6153;
 }
 .timeline small {
@@ -2452,14 +2454,20 @@ nav a:hover,
   font-size: 13px;
   line-height: 1.45;
 }
-.timeline .leg .step-mark svg {
-  box-sizing: content-box;
-  padding: 3px;
-  border-radius: 50%;
-  background: #fff;
-  color: #4f6153;
+/* Leg icons sit in the time column, right-aligned toward the rail and
+   centered on the leg's title line. */
+.timeline .step-icon {
+  /* Undo the older round icon tile that shares this class name. */
+  width: auto;
+  background: none;
+  border-radius: 0;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  height: 19px;
+  color: #6b7a6f;
 }
-.timeline .step-ride .step-mark svg {
+.timeline .step-ride .step-icon {
   color: var(--green);
 }
 .secondary-btn {

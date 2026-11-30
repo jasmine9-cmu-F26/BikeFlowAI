@@ -140,7 +140,8 @@ const replayDate = new Intl.DateTimeFormat("en-US", {
   minute: "2-digit",
   timeZone: "America/Chicago",
 });
-// Legs carry a small icon on the rail; stations keep the map's circle / square.
+// Legs show a small icon left of the rail, where stations show their time;
+// the rail itself stays unbroken and only stations sit on it.
 const LEG_ICON: Partial<Record<Step["kind"], typeof Bike>> = {
   wait: Clock3,
   walk: Footprints,
@@ -159,10 +160,14 @@ function Timeline({ route }: { route: Route }) {
             key={i}
             className={`step step-${s.kind}${Icon ? " leg" : ""}${s.low ? " low" : ""}`}
           >
-            <time>{s.time ? clock(s.time) : ""}</time>
-            <span className="step-mark" aria-hidden>
-              {Icon && <Icon size={14} strokeWidth={2} />}
-            </span>
+            {Icon ? (
+              <span className="step-icon" aria-hidden>
+                <Icon size={15} strokeWidth={1.8} />
+              </span>
+            ) : (
+              <time>{s.time ? clock(s.time) : ""}</time>
+            )}
+            <span className="step-mark" aria-hidden />
             <div>
               <strong>{s.title}</strong>
               {s.detail && <small>{s.detail}</small>}
