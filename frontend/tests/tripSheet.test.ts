@@ -105,6 +105,7 @@ describe("timeline", () => {
       "pickup",
       "ride",
       "return",
+      "walk",
       "arrive",
     ]);
     expect(steps[0]).toMatchObject({
@@ -114,7 +115,22 @@ describe("timeline", () => {
     });
     expect(steps[1].title).toBe("Ride about 12 min");
     expect(steps[2].detail).toBe("18 open docks now · very likely room");
-    expect(steps[3].title).toBe("Walk 4.5 min to your destination");
+    expect(steps[3]).toMatchObject({
+      title: "Walk 4.5 min",
+      detail: "to your destination",
+    });
+    expect(steps[4]).toMatchObject({
+      title: "Your destination",
+      time: arrivalTime(route()),
+    });
+  });
+
+  it("ends at the return dock when it is the destination", () => {
+    const r = route();
+    r.dropoff.walk_minutes = 0;
+    const steps = timeline(r);
+    expect(steps.map((s) => s.kind)).toEqual(["pickup", "ride", "return"]);
+    expect(steps[2].title).toBe("Return at State");
   });
 
   it("starts with the wait and the walk to the pickup when there is one", () => {
@@ -137,7 +153,7 @@ describe("timeline", () => {
       low: true,
       detail: "18 open docks now · might fill up",
     });
-    expect(steps[3].title).toBe("You're at your destination");
+    expect(steps).toHaveLength(3);
   });
 
   it("rounds an 'about' ride time to whole minutes", () => {

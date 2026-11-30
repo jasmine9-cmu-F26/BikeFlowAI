@@ -85,14 +85,16 @@ export function timeline(r: Route): Step[] {
     detail: `${count(r.dropoff.docks, "open dock", "open docks")} now · ${chance(r.dropoff.probability, "dock", r.dropoff.docks)}`,
     low: r.dropoff.probability < RISK_THRESHOLD,
   });
-  steps.push({
-    kind: "arrive",
-    time: arrivalTime(r),
-    title:
-      r.dropoff.walk_minutes > 0
-        ? `Walk ${minutes(r.dropoff.walk_minutes)} to your destination`
-        : "You're at your destination",
-  });
+  // A walk after the return is its own leg; with no walk the route ends at
+  // the dock, so nothing follows it on the rail.
+  if (r.dropoff.walk_minutes > 0) {
+    steps.push({
+      kind: "walk",
+      title: `Walk ${minutes(r.dropoff.walk_minutes)}`,
+      detail: "to your destination",
+    });
+    steps.push({ kind: "arrive", time: arrivalTime(r), title: "Your destination" });
+  }
   return steps;
 }
 
