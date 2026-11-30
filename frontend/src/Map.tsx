@@ -17,10 +17,8 @@ import type {
 import type { Endpoint, Route, Station, Point } from "./api";
 import { outcomeNote, type Outcome } from "./reveal";
 export type MapLayer = "bike" | "dock";
-// Stations are colored by what matters for the chosen trip end: bikes for
-// pickup, open docks for return, using the calibrated +30 min forecast.
-export const RISK_HORIZON = 30;
-export const RISK_THRESHOLD = 0.8;
+import { RISK_HORIZON, RISK_THRESHOLD } from "./risk";
+export { RISK_HORIZON, RISK_THRESHOLD };
 export const COLORS = {
   ok: "#538b78",
   risk: "#d9b14e",
@@ -134,10 +132,10 @@ function BaselinePin({ s, outcome }: { s: Station; outcome: Outcome }) {
 // Your start / destination: a text tag. On a station the tag sits on that
 // station's own dot, so it keeps showing its availability color; a free map
 // point also gets a small hollow mark.
-const endpointIcon = (kind: "start" | "end", onStation: boolean) =>
+const endpointIcon = (kind: "start" | "end", onStation: boolean, note?: string) =>
   divIcon({
-    className: `trip-endpoint endpoint-${kind}${onStation ? " on-station" : ""}`,
-    html: `<span class="pin-label endpoint-label">${kind === "start" ? "Start" : "Destination"}</span>`,
+    className: `trip-endpoint endpoint-${kind}${onStation ? " on-station" : ""}${note ? " has-note" : ""}`,
+    html: `<span class="pin-label endpoint-label">${kind === "start" ? "Start" : "Destination"}${note ? ` · ${note}` : ""}</span>`,
     iconSize: [14, 14],
     iconAnchor: [7, 7],
   });
@@ -148,6 +146,31 @@ const ICONS = {
   end: endpointIcon("end", false),
   endOnStation: endpointIcon("end", true),
 };
+function EndpointMarker({
+  kind,
+  p,
+  onStation,
+  note,
+}: {
+  kind: "start" | "end";
+  p: Point;
+  onStation: boolean;
+  note?: string;
+}) {
+  const icon = useMemo(() => {
+    if (note) return endpointIcon(kind, onStation, note);
+    if (kind === "start") return onStation ? ICONS.startOnStation : ICONS.start;
+    return onStation ? ICONS.endOnStation : ICONS.end;
+  }, [kind, onStation, note]);
+  return (
+    <Marker
+      interactive={false}
+      position={[p.lat, p.lon]}
+      zIndexOffset={500}
+      icon={icon}
+    />
+  );
+}
 const samePlace = (a: Point, b: Point) =>
   Math.abs(a.lat - b.lat) < 1e-6 && Math.abs(a.lon - b.lon) < 1e-6;
 function TripPin({
@@ -248,6 +271,10 @@ type Props = {
   // Revealed outcomes of the shown route, and of the B1 baseline's stops where
   // it chose differently.
   outcomes?: { ours: Outcome[]; b1: Outcome[] };
+  // Why a station the rider named was skipped, shown on its endpoint tag.
+  notes?: { start?: string; end?: string };
+  // Width in px of a panel floating over the map's left edge; fits keep clear of it.
+  inset?: number;
 };
 function Interaction({
   stations,
@@ -259,6 +286,7 @@ function Interaction({
   selecting,
   onPick,
   onBackground,
+  inset = 0,
 }: Props) {
   const map = useMap();
   useMapEvents({
@@ -281,7 +309,7 @@ function Interaction({
   useEffect(() => {
     if (points.length)
       fitWhenIdle(map, points as LatLngBoundsExpression, {
-        paddingTopLeft: [70, 100],
+        paddingTopLeft: [inset + 60, 80],
         paddingBottomRight: [70, 50],
         maxZoom: 15,
       });
@@ -289,9 +317,13 @@ function Interaction({
       fitWhenIdle(
         map,
         stations.map((s) => [s.lat, s.lon]) as LatLngBoundsExpression,
-        { padding: [35, 35], maxZoom: 13 },
+        {
+          paddingTopLeft: [inset + 35, 60],
+          paddingBottomRight: [35, 35],
+          maxZoom: 13,
+        },
       );
-  }, [key, stations.length, map]);
+  }, [key, stations.length, map, inset]);
   return null;
 }
 export default function RideMap(props: Props) {
@@ -345,13 +377,13 @@ export default function RideMap(props: Props) {
             <CircleMarker
               key={s.id}
               center={[s.lat, s.lon]}
-              radius={risk ? 7 : 5}
+              radius={risk ? 6 : 4.5}
               bubblingMouseEvents={false}
               pathOptions={{
-                color: "#fff",
-                weight: risk ? 2 : 1,
+                // Flat dots: the color alone carries the status.
+                stroke: false,
                 fillColor: COLORS[risk ?? "off"],
-                fillOpacity: risk ? 1 : 0.55,
+                fillOpacity: risk ? 1 : 0.5,
               }}
               eventHandlers={{ click: click(s) }}
             />
@@ -402,19 +434,19 @@ export default function RideMap(props: Props) {
         </>
       )}
       {a && !startAtPickup && (
-        <Marker
-          interactive={false}
-          position={[a.lat, a.lon]}
-          zIndexOffset={500}
-          icon={isStation(a) ? ICONS.startOnStation : ICONS.start}
+        <EndpointMarker
+          kind="start"
+          p={a}
+          onStation={isStation(a)}
+          note={props.notes?.start}
         />
       )}
       {b && !endAtReturn && (
-        <Marker
-          interactive={false}
-          position={[b.lat, b.lon]}
-          zIndexOffset={500}
-          icon={isStation(b) ? ICONS.endOnStation : ICONS.end}
+        <EndpointMarker
+          kind="end"
+          p={b}
+          onStation={isStation(b)}
+          note={props.notes?.end}
         />
       )}
       {pickupStation && (

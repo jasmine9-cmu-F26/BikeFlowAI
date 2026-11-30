@@ -274,12 +274,33 @@ describe("trip markers", () => {
     expect(far.pathOptions.fillOpacity).toBeLessThan(1);
   });
 
-  it("needs no extra rings or circles to explain the trip", () => {
+  it("draws stations as flat dots, with no ring or extra circle", () => {
     render();
     expect(layers.circles).toHaveLength(0);
-    expect(layers.markers.every((p) => p.pathOptions.color === "#fff")).toBe(
+    expect(layers.markers.every((p) => p.pathOptions.stroke === false)).toBe(
       true,
     );
+  });
+
+  it("says on the map why a named station was skipped", () => {
+    reset();
+    renderToStaticMarkup(
+      <RideMap
+        stations={[station, destination, bystander]}
+        route={{ ...route, dropoff: stop(bystander) }}
+        origin={station.id}
+        destination={destination.id}
+        notes={{ end: "likely full by 8:16 AM" }}
+        walkLimit={5}
+        ageLimit={900}
+        selecting={null}
+        onStation={vi.fn()}
+        onPick={vi.fn()}
+      />,
+    );
+    const end = pin("endpoint-end").icon;
+    expect(end.html).toContain("Destination · likely full by 8:16 AM");
+    expect(end.className).toContain("has-note");
   });
 
   it("keeps empty / full stations visually distinct from the destination", () => {

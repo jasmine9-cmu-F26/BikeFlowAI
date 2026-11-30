@@ -1,0 +1,160 @@
+import { describe, expect, it } from "vitest";
+import type { Route, Station } from "../src/api";
+import {
+  arrivalTime,
+  chance,
+  headline,
+  skipNote,
+  timeline,
+} from "../src/tripSheet";
+
+const stop = (
+  id: string,
+  probability: number,
+  walk_minutes: number,
+  at: string,
+) => ({
+  id,
+  name: id,
+  lat: 41.88,
+  lon: -87.63,
+  walk_minutes,
+  probability,
+  bikes: 12,
+  docks: 18,
+  horizon_minutes: 10,
+  estimated_arrival_time: at,
+  effective_prediction_time: at,
+  data_age_seconds: 30,
+});
+const route = (over: Partial<Route> = {}): Route => ({
+  pickup: stop("Franklin", 0.99, 0, "2021-07-13T07:46:00-05:00"),
+  dropoff: stop("State", 0.97, 4.5, "2021-07-13T07:58:00-05:00"),
+  wait_minutes: 0,
+  ride_minutes: 12,
+  ride_method: "training_median",
+  total_minutes: 16.5,
+  ...over,
+});
+const station = (over: Partial<Station>): Station => ({
+  id: "Michigan",
+  name: "Michigan Ave & Lake St",
+  lat: 41.88,
+  lon: -87.62,
+  bikes: 5,
+  docks: 8,
+  pickup: true,
+  return: true,
+  data_age_seconds: 30,
+  forecast: { 30: { p_bike: 0.95, p_dock: 0.76 } },
+  ...over,
+});
+
+describe("chance", () => {
+  it("puts a probability into words for each end of the trip", () => {
+    expect(chance(0.99, "bike")).toBe("very likely there");
+    expect(chance(0.85, "dock")).toBe("likely room");
+    expect(chance(0.6, "bike")).toBe("might run out");
+    expect(chance(0.3, "dock")).toBe("probably full");
+  });
+});
+
+describe("headline", () => {
+  it("leads with the door-to-door time and when to go", () => {
+    expect(headline(route())).toBe("17 min · leave now");
+    expect(headline(route({ wait_minutes: 10, total_minutes: 26 }))).toBe(
+      "26 min · wait 10 min",
+    );
+  });
+});
+
+describe("arrivalTime", () => {
+  it("adds the last walk to the return time", () => {
+    expect(new Date(arrivalTime(route())).toISOString()).toBe(
+      "2021-07-13T13:02:30.000Z",
+    );
+  });
+});
+
+describe("timeline", () => {
+  it("lists the trip in order without a zero-minute walk", () => {
+    const steps = timeline(route());
+    expect(steps.map((s) => s.kind)).toEqual([
+      "pickup",
+      "ride",
+      "return",
+      "arrive",
+    ]);
+    expect(steps[0]).toMatchObject({
+      title: "Pick up at Franklin",
+      detail: "12 bikes now · very likely there",
+      time: "2021-07-13T07:46:00-05:00",
+    });
+    expect(steps[1].title).toBe("Ride about 12 min");
+    expect(steps[2].detail).toBe("18 open docks now · very likely room");
+    expect(steps[3].title).toBe("Walk 4.5 min to your destination");
+  });
+
+  it("starts with the wait and the walk to the pickup when there is one", () => {
+    const r = route({ wait_minutes: 10 });
+    r.pickup!.walk_minutes = 3;
+    expect(timeline(r).slice(0, 2)).toMatchObject([
+      { kind: "wait", title: "Wait 10 min" },
+      { kind: "walk", title: "Walk 3 min", detail: "to Franklin" },
+    ]);
+  });
+
+  it("flags a weak end and handles a return at the destination", () => {
+    const r = route();
+    r.dropoff.probability = 0.7;
+    r.dropoff.walk_minutes = 0;
+    r.pickup!.bikes = 1;
+    const steps = timeline(r);
+    expect(steps[0].detail).toBe("1 bike now · very likely there");
+    expect(steps[2]).toMatchObject({
+      low: true,
+      detail: "18 open docks now · might fill up",
+    });
+    expect(steps[3].title).toBe("You're at your destination");
+  });
+});
+
+describe("skipNote", () => {
+  it("says why the destination station was skipped", () => {
+    expect(skipNote("end", station({}), "State", 30, "8:16 AM")).toBe(
+      "likely full by 8:16 AM",
+    );
+    expect(skipNote("end", station({ docks: 0 }), "State", 30, "8:16 AM")).toBe(
+      "full now",
+    );
+  });
+
+  it("says why the start station was skipped", () => {
+    expect(
+      skipNote("start", station({ bikes: 0 }), "Larrabee", 30, "5:46 PM"),
+    ).toBe("no bikes now");
+    expect(
+      skipNote(
+        "start",
+        station({ forecast: { 30: { p_bike: 0.4, p_dock: 0.9 } } }),
+        "Larrabee",
+        30,
+        "5:46 PM",
+      ),
+    ).toBe("likely empty by 5:46 PM");
+  });
+
+  it("stays quiet when the station is used or looks fine", () => {
+    expect(skipNote("end", station({}), "Michigan", 30, "8:16 AM")).toBeNull();
+    expect(
+      skipNote(
+        "end",
+        station({ forecast: { 30: { p_bike: 1, p_dock: 0.95 } } }),
+        "State",
+        30,
+        "x",
+      ),
+    ).toBeNull();
+    expect(skipNote("end", undefined, "State", 30, "x")).toBeNull();
+  });
+});
