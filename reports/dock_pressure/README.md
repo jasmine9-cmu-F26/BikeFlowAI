@@ -12,11 +12,11 @@ Open docks are missing only 2–3% of the time across the 32 stations, so networ
 | 2021 tune | all | 100% | 2.3% | 0.014 / 0.028 / **0.010** | 0.47 / **0.74** | −30% (−32 to −26) |
 | 2021 tune | nearly full now | 6% | 33% | 0.196 / 0.273 / **0.128** | 0.60 / **0.81** | **−35%** (−39 to −31) |
 | 2021 tune | busy dock hour | 14% | 7.2% | 0.041 / 0.108 / **0.029** | 0.54 / **0.79** | −28% (−31 to −25) |
-| 2026 live | all | 100% | 3.1% | 0.016 / 0.036 / **0.012** | 0.57 / **0.80** | −24% (−27 to −20) |
-| 2026 live | nearly full now | 10% | 30% | 0.139 / 0.259 / **0.102** | 0.66 / **0.83** | **−27%** (−30 to −22) |
-| 2026 live | busy dock hour | 15% | 7.8% | 0.027 / 0.111 / **0.023** | 0.69 / **0.87** | −18% (−23 to −10) |
+| 2026 live | all | 100% | 3.0% | 0.014 / 0.035 / **0.011** | 0.59 / **0.81** | −22% (−25 to −17) |
+| 2026 live | nearly full now | 9% | 31% | 0.137 / 0.269 / **0.103** | 0.68 / **0.84** | **−25%** (−28 to −20) |
+| 2026 live | busy dock hour | 15% | 7.1% | 0.023 / 0.106 / **0.020** | 0.71 / **0.88** | −15% (−21 to −7) |
 
-When a destination has two or fewer open docks, about one in three will be full on arrival. Current counts cannot tell which; the forecaster separates them (PR-AUC 0.81–0.83 against 0.60–0.66) in both 2021 and 2026. B1 is the better baseline everywhere; B2's calendar rates are worst. Intervals are day-block bootstraps (14 days in 2021, 24 in 2026: 2026-10-31 to 11-23).
+When a destination has two or fewer open docks, about one in three will be full on arrival. Current counts cannot tell which; the forecaster separates them (PR-AUC 0.81–0.84 against 0.60–0.68) in both 2021 and 2026. B1 is the better baseline everywhere; B2's calendar rates are worst. Intervals are day-block bootstraps (14 days in 2021, 31 in 2026: 2026-10-31 to 11-30).
 
 ## B. Trip planner: arriving at a full dock
 
