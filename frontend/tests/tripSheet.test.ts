@@ -5,6 +5,7 @@ import {
   chance,
   goWord,
   headline,
+  legNudge,
   skipNote,
   timeline,
 } from "../src/tripSheet";
@@ -159,6 +160,17 @@ describe("timeline", () => {
   it("rounds an 'about' ride time to whole minutes", () => {
     const steps = timeline(route({ pickup: null, ride_minutes: 14.1 }));
     expect(steps[0].title).toBe("Ride about 14 min");
+  });
+});
+
+describe("legNudge", () => {
+  it("adds half the gap needed to center the label on its rail segment", () => {
+    // Label sits 78px below the upper station mark and 41px above the lower.
+    expect(legNudge(399, 477, 518)).toBe(19);
+  });
+  it("adds nothing when the label is already centered or sits high", () => {
+    expect(legNudge(518, 577, 636)).toBe(0);
+    expect(legNudge(100, 120, 200)).toBe(0);
   });
 });
 

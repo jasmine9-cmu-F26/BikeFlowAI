@@ -2436,6 +2436,10 @@ nav a:hover,
 .timeline .step {
   padding-bottom: 18px;
 }
+/* --nudge is set by Timeline to bring the label toward its segment's middle. */
+.timeline .leg {
+  padding-bottom: calc(18px + var(--nudge, 0px));
+}
 .timeline time {
   color: #7a877e;
 }

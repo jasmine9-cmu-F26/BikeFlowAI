@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   ArrowUpDown,
@@ -36,6 +36,7 @@ import {
   arrivalTime,
   goWord,
   headline,
+  legNudge,
   skipNote,
   timeline,
   type Step,
@@ -151,8 +152,35 @@ const LEG_ICON: Partial<Record<Step["kind"], typeof Bike>> = {
 // A transit-style rail: CSS draws the line (solid on the bike, dotted on foot)
 // and the circle / square at the two stations, matching the map's pin shapes.
 function Timeline({ route }: { route: Route }) {
+  const list = useRef<HTMLOListElement>(null);
+  // Nudge each leg label toward the middle of its rail segment. It depends on
+  // how tall the station blocks render (names wrap), so it is measured after
+  // layout and again whenever the card changes width.
+  useLayoutEffect(() => {
+    const ol = list.current;
+    if (!ol) return;
+    const mid = (el: Element | null | undefined) => {
+      const b = el?.getBoundingClientRect();
+      return b ? b.top + b.height / 2 : 0;
+    };
+    const place = () => {
+      const legs = [...ol.querySelectorAll<HTMLElement>(".leg")];
+      for (const li of legs) li.style.setProperty("--nudge", "0px");
+      for (const li of legs) {
+        const top = mid(li.previousElementSibling?.querySelector(".step-mark"));
+        const bottom = mid(li.nextElementSibling?.querySelector(".step-mark"));
+        if (!top || !bottom) continue;
+        const label = mid(li.querySelector("strong"));
+        li.style.setProperty("--nudge", `${legNudge(top, label, bottom)}px`);
+      }
+    };
+    place();
+    const seen = new ResizeObserver(place);
+    seen.observe(ol);
+    return () => seen.disconnect();
+  }, [route]);
   return (
-    <ol className="timeline">
+    <ol className="timeline" ref={list}>
       {timeline(route).map((s, i) => {
         const Icon = LEG_ICON[s.kind];
         return (

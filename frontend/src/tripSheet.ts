@@ -77,7 +77,10 @@ export function timeline(r: Route): Step[] {
       low: r.pickup.probability < RISK_THRESHOLD,
     });
   }
-  steps.push({ kind: "ride", title: `Ride about ${Math.round(r.ride_minutes)} min` });
+  steps.push({
+    kind: "ride",
+    title: `Ride about ${Math.round(r.ride_minutes)} min`,
+  });
   steps.push({
     kind: "return",
     time: r.dropoff.estimated_arrival_time,
@@ -93,7 +96,11 @@ export function timeline(r: Route): Step[] {
       title: `Walk ${minutes(r.dropoff.walk_minutes)}`,
       detail: "to your destination",
     });
-    steps.push({ kind: "arrive", time: arrivalTime(r), title: "Your destination" });
+    steps.push({
+      kind: "arrive",
+      time: arrivalTime(r),
+      title: "Your destination",
+    });
   }
   return steps;
 }
@@ -103,6 +110,14 @@ export function timeline(r: Route): Step[] {
  * did not use: why the start was skipped for pickup, or the destination for
  * the return. Null when the plan uses it or it looks fine.
  */
+// Extra space under a leg row so its label sits closer to the middle of the
+// rail between the two station marks. A tall station block above (a long
+// name, a detail line) pushes the label low; we add back half the difference
+// rather than all of it, so the card does not open a big gap.
+export function legNudge(top: number, label: number, bottom: number) {
+  return Math.max(0, Math.round((label - top - (bottom - label)) / 2));
+}
+
 export function skipNote(
   end: "start" | "end",
   s: Station | undefined,
