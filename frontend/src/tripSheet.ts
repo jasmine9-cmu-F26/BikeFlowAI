@@ -9,12 +9,22 @@ const WORDS: Record<End, [string, string, string, string]> = {
   bike: ["very likely there", "likely there", "might run out", "probably gone"],
   dock: ["very likely room", "likely room", "might fill up", "probably full"],
 };
+// Empty (or full) now: nothing can run out yet, the question is whether one turns up.
+const WORDS_FROM_ZERO: Record<End, [string, string]> = {
+  bike: ["might not get one", "probably none by then"],
+  dock: ["might stay full", "probably still full"],
+};
 
-/** A probability in words, using the map's risk threshold for "might". */
-export function chance(p: number, end: End) {
+/**
+ * A probability in words, using the map's risk threshold for "might". `now` is
+ * the current count at the station, when known.
+ */
+export function chance(p: number, end: End, now?: number) {
   const [great, good, risky, poor] = WORDS[end];
   if (p >= 0.9) return great;
   if (p >= RISK_THRESHOLD) return good;
+  const [zeroRisky, zeroPoor] = WORDS_FROM_ZERO[end];
+  if (now === 0) return p >= 0.5 ? zeroRisky : zeroPoor;
   return p >= 0.5 ? risky : poor;
 }
 
@@ -22,10 +32,15 @@ const minutes = (n: number) => `${Math.round(n * 10) / 10} min`;
 const count = (n: number, one: string, many: string) =>
   `${n} ${n === 1 ? one : many}`;
 
+/** The first thing to do. No pickup means the rider is already on a bike. */
+export function goWord(r: Route) {
+  if (!r.pickup) return "Keep riding";
+  return r.wait_minutes > 0 ? `Wait ${minutes(r.wait_minutes)}` : "Leave now";
+}
+
+/** One-line summary, used for the other routes. */
 export function headline(r: Route) {
-  const go =
-    r.wait_minutes > 0 ? `wait ${minutes(r.wait_minutes)}` : "leave now";
-  return `${Math.round(r.total_minutes)} min · ${go}`;
+  return `${Math.round(r.total_minutes)} min · ${goWord(r).toLowerCase()}`;
 }
 
 /** When the rider reaches the destination: the return time plus the last walk. */
@@ -58,16 +73,16 @@ export function timeline(r: Route): Step[] {
       kind: "pickup",
       time: r.pickup.estimated_arrival_time,
       title: `Pick up at ${r.pickup.name}`,
-      detail: `${count(r.pickup.bikes, "bike", "bikes")} now · ${chance(r.pickup.probability, "bike")}`,
+      detail: `${count(r.pickup.bikes, "bike", "bikes")} now · ${chance(r.pickup.probability, "bike", r.pickup.bikes)}`,
       low: r.pickup.probability < RISK_THRESHOLD,
     });
   }
-  steps.push({ kind: "ride", title: `Ride about ${minutes(r.ride_minutes)}` });
+  steps.push({ kind: "ride", title: `Ride about ${Math.round(r.ride_minutes)} min` });
   steps.push({
     kind: "return",
     time: r.dropoff.estimated_arrival_time,
     title: `Return at ${r.dropoff.name}`,
-    detail: `${count(r.dropoff.docks, "open dock", "open docks")} now · ${chance(r.dropoff.probability, "dock")}`,
+    detail: `${count(r.dropoff.docks, "open dock", "open docks")} now · ${chance(r.dropoff.probability, "dock", r.dropoff.docks)}`,
     low: r.dropoff.probability < RISK_THRESHOLD,
   });
   steps.push({
@@ -95,12 +110,16 @@ export function skipNote(
 ) {
   if (!s || s.id === chosenId) return null;
   const f = s.forecast?.[horizon];
-  if (end === "start") {
-    if (s.bikes === 0) return "no bikes now";
-    const p = f?.p_bike;
-    return p != null && p < RISK_THRESHOLD ? `likely empty by ${at}` : null;
-  }
-  if (s.docks === 0) return "full now";
-  const p = f?.p_dock;
-  return p != null && p < RISK_THRESHOLD ? `likely full by ${at}` : null;
+  // Same bands as chance(): below one in two is "likely", up to the risk line "might".
+  const word = (p: number | null | undefined, likely: string, might: string) =>
+    p == null || p >= RISK_THRESHOLD
+      ? null
+      : `${p < 0.5 ? likely : might} by ${at}`;
+  if (end === "start")
+    return s.bikes === 0
+      ? "no bikes now"
+      : word(f?.p_bike, "likely empty", "might run out");
+  return s.docks === 0
+    ? "full now"
+    : word(f?.p_dock, "likely full", "might fill up");
 }

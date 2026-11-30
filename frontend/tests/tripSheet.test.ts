@@ -3,6 +3,7 @@ import type { Route, Station } from "../src/api";
 import {
   arrivalTime,
   chance,
+  goWord,
   headline,
   skipNote,
   timeline,
@@ -57,6 +58,21 @@ describe("chance", () => {
     expect(chance(0.6, "bike")).toBe("might run out");
     expect(chance(0.3, "dock")).toBe("probably full");
   });
+
+  it("talks about one showing up when the station is empty or full now", () => {
+    expect(chance(0.3, "bike", 0)).toBe("probably none by then");
+    expect(chance(0.6, "bike", 0)).toBe("might not get one");
+    expect(chance(0.3, "dock", 0)).toBe("probably still full");
+    expect(chance(0.95, "bike", 0)).toBe("very likely there");
+  });
+});
+
+describe("goWord", () => {
+  it("says what to do first, as a sentence start", () => {
+    expect(goWord(route())).toBe("Leave now");
+    expect(goWord(route({ wait_minutes: 10 }))).toBe("Wait 10 min");
+    expect(goWord(route({ pickup: null }))).toBe("Keep riding");
+  });
 });
 
 describe("headline", () => {
@@ -64,6 +80,12 @@ describe("headline", () => {
     expect(headline(route())).toBe("17 min · leave now");
     expect(headline(route({ wait_minutes: 10, total_minutes: 26 }))).toBe(
       "26 min · wait 10 min",
+    );
+  });
+
+  it("says keep riding when the rider already has a bike", () => {
+    expect(headline(route({ pickup: null, total_minutes: 14.1 }))).toBe(
+      "14 min · keep riding",
     );
   });
 });
@@ -117,13 +139,27 @@ describe("timeline", () => {
     });
     expect(steps[3].title).toBe("You're at your destination");
   });
+
+  it("rounds an 'about' ride time to whole minutes", () => {
+    const steps = timeline(route({ pickup: null, ride_minutes: 14.1 }));
+    expect(steps[0].title).toBe("Ride about 14 min");
+  });
 });
 
 describe("skipNote", () => {
   it("says why the destination station was skipped", () => {
     expect(skipNote("end", station({}), "State", 30, "8:16 AM")).toBe(
-      "likely full by 8:16 AM",
+      "might fill up by 8:16 AM",
     );
+    expect(
+      skipNote(
+        "end",
+        station({ forecast: { 30: { p_bike: 0.95, p_dock: 0.3 } } }),
+        "State",
+        30,
+        "8:16 AM",
+      ),
+    ).toBe("likely full by 8:16 AM");
     expect(skipNote("end", station({ docks: 0 }), "State", 30, "8:16 AM")).toBe(
       "full now",
     );
@@ -142,6 +178,15 @@ describe("skipNote", () => {
         "5:46 PM",
       ),
     ).toBe("likely empty by 5:46 PM");
+    expect(
+      skipNote(
+        "start",
+        station({ forecast: { 30: { p_bike: 0.6, p_dock: 0.9 } } }),
+        "Larrabee",
+        30,
+        "5:46 PM",
+      ),
+    ).toBe("might run out by 5:46 PM");
   });
 
   it("stays quiet when the station is used or looks fine", () => {
