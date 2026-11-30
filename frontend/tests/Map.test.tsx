@@ -14,6 +14,8 @@ const layers = vi.hoisted(() => ({
   events: null as any,
 }));
 vi.mock("leaflet", () => ({ divIcon: (options: any) => options }));
+// The vector basemap needs WebGL; markup tests only care about the layers above it.
+vi.mock("../src/BaseMap", () => ({ default: () => null }));
 vi.mock("react-leaflet", () => ({
   MapContainer: ({ children }: { children: ReactNode }) => (
     <div>{children}</div>
@@ -274,12 +276,35 @@ describe("trip markers", () => {
     expect(far.pathOptions.fillOpacity).toBeLessThan(1);
   });
 
-  it("needs no extra rings or circles to explain the trip", () => {
+  it("draws stations as stop dots: a thin white edge, no thick ring or extra circle", () => {
     render();
     expect(layers.circles).toHaveLength(0);
-    expect(layers.markers.every((p) => p.pathOptions.color === "#fff")).toBe(
-      true,
+    for (const p of layers.markers) {
+      expect(p.pathOptions).toMatchObject({ stroke: true, color: "#fff" });
+      expect(p.pathOptions.weight).toBeLessThanOrEqual(2);
+      expect(p.pathOptions.className).toBe("station-dot");
+    }
+  });
+
+  it("says on the map why a named station was skipped", () => {
+    reset();
+    renderToStaticMarkup(
+      <RideMap
+        stations={[station, destination, bystander]}
+        route={{ ...route, dropoff: stop(bystander) }}
+        origin={station.id}
+        destination={destination.id}
+        notes={{ end: "likely full by 8:16 AM" }}
+        walkLimit={5}
+        ageLimit={900}
+        selecting={null}
+        onStation={vi.fn()}
+        onPick={vi.fn()}
+      />,
     );
+    const end = pin("endpoint-end").icon;
+    expect(end.html).toContain("Destination · likely full by 8:16 AM");
+    expect(end.className).toContain("has-note");
   });
 
   it("keeps empty / full stations visually distinct from the destination", () => {
@@ -416,9 +441,41 @@ describe("bike / dock risk layer", () => {
     expect(pin("pin-pickup").icon.html).toContain("outcome-available");
     const b1 = pin("b1-pin");
     expect(b1.position).toEqual([bystander.lat, bystander.lon]);
-    expect(b1.icon.html).toContain("B1 would return here");
+    expect(b1.icon.html).toContain("A counts-only app would return here");
     expect(b1.icon.html).toContain("At arrival: full");
     expect(b1.icon.className).toContain("status-empty");
+  });
+
+  it("gives one tag, not two, when B1 went to your destination", () => {
+    const outcome = (
+      id: string,
+      phase: "pickup" | "return",
+      status: "available" | "unavailable",
+      observed: number,
+    ) => ({ station_id: id, horizon_minutes: 10, phase, status, observed });
+    reset();
+    renderToStaticMarkup(
+      <RideMap
+        stations={[station, destination, bystander]}
+        route={{ ...route, dropoff: stop(bystander) }}
+        origin={station.id}
+        destination={destination.id}
+        walkLimit={5}
+        ageLimit={900}
+        selecting={null}
+        onStation={vi.fn()}
+        onPick={vi.fn()}
+        notes={{ end: "might fill up by 8:16 AM" }}
+        outcomes={{
+          ours: [outcome(bystander.id, "return", "available", 3)],
+          b1: [outcome(destination.id, "return", "unavailable", 0)],
+        }}
+      />,
+    );
+    expect(pin("endpoint-end")).toBeUndefined();
+    expect(pin("b1-pin").icon.html).toContain(
+      "Destination · a counts-only app would return here",
+    );
   });
 });
 

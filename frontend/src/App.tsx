@@ -1,25 +1,22 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   ArrowUpDown,
   Bike,
-  Check,
   ChevronLeft,
   ChevronRight,
   CircleHelp,
   Clock3,
   Footprints,
   Info,
-  Layers,
   LocateFixed,
-  MapPin,
   RefreshCw,
-  ShieldCheck,
+  Settings2,
   TriangleAlert,
   X,
 } from "lucide-react";
 import RideMap, { COLORS, RISK_HORIZON, type MapLayer } from "./Map";
-import DockInsight from "./DockInsight";
+import DockInsight, { destinationStation } from "./DockInsight";
 import Onboarding, {
   markOnboardingSeen,
   shouldShowOnboarding,
@@ -34,6 +31,16 @@ import {
 import { routeOnMap } from "./routeOnMap";
 import { debounced } from "./autoReplan";
 import { revealAttempts, type Outcome } from "./reveal";
+import { replanChange } from "./replanChange";
+import {
+  arrivalTime,
+  goWord,
+  headline,
+  legNudge,
+  skipNote,
+  timeline,
+  type Step,
+} from "./tripSheet";
 import {
   api,
   clock,
@@ -55,6 +62,8 @@ const HIST = "2021-07-20T08:06";
 type Story = {
   id: string;
   name: string;
+  // One line on the first screen: what the rider runs into.
+  blurb: string;
   when: string;
   origin: string;
   destination: string;
@@ -65,27 +74,46 @@ type Story = {
 const STORIES: Story[] = [
   {
     id: "dock-commute",
-    name: "Dock fills up · Loop commute",
-    when: "2021-07-13T07:46",
-    origin: "chicago:36",
+    name: "The dock fills up",
+    blurb: "Chinatown to Michigan Ave: open docks now, none when you arrive",
+    // Times end in 6: replay decisions snap to :x6, and RL only runs on the grid.
+    // From 8:06 Michigan & Lake is full at every check from 8:16 to 8:36, so the
+    // outcome does not hinge on how fast the rider actually rides.
+    when: "2021-07-13T08:06",
+    origin: "chicago:42",
     destination: "chicago:52",
     walk: 5,
     method: "B3",
     layer: "dock",
   },
   {
+    id: "evening-oldtown",
+    name: "Full at the evening rush",
+    blurb:
+      "Into Old Town after work: two docks now, none by the time you get there",
+    when: "2021-07-22T17:46",
+    origin: "chicago:21",
+    destination: "chicago:23",
+    walk: 10,
+    method: "B3",
+    layer: "dock",
+  },
+  {
     id: "walk-more",
-    name: "Empty station · walk a bit more",
+    name: "No bikes at your corner",
+    blurb: "Evening rush: the nearest bikes are a short walk away",
     when: "2021-07-21T17:36",
     origin: "chicago:28",
     destination: "chicago:31",
-    walk: 5,
+    // At a 5-min limit no method finds a bike here; bikes only return after 30 min.
+    walk: 10,
     method: "B3",
     layer: "bike",
   },
   {
     id: "weekday",
-    name: "Weekday ride · Pilsen → West Loop",
+    name: "An ordinary weekday",
+    blurb: "Pilsen to the West Loop, when nothing goes wrong",
     when: "2021-07-20T08:06",
     origin: "chicago:14",
     destination: "chicago:21",
@@ -99,163 +127,85 @@ const pct = (p: number | null) =>
   p === null
     ? "Unavailable"
     : Math.min(Math.round(p * 100), p < 1 ? 99 : 100) + "%";
-const labels: Record<Mode, string> = {
-  fixture: "Example",
-  replay: "Replay",
-  live: "Live",
-};
+// Planning methods in rider words; the B/RL codes stay under "Plan details".
 const methods: Record<Method, string> = {
-  B1: "Current availability",
-  B2: "Historical patterns",
-  B3: "Forecast + greedy",
-  RL: "RL policy (with fallback)",
+  B3: "Our forecast (default)",
+  RL: "AI policy (RL)",
+  B2: "Usual patterns",
+  B1: "Current counts only",
+};
+const replayDate = new Intl.DateTimeFormat("en-US", {
+  weekday: "short",
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  timeZone: "America/Chicago",
+});
+// Legs show a small icon left of the rail, where stations show their time;
+// the rail itself stays unbroken and only stations sit on it.
+const LEG_ICON: Partial<Record<Step["kind"], typeof Bike>> = {
+  wait: Clock3,
+  walk: Footprints,
+  ride: Bike,
 };
 
-function Journey({ route }: { route: Route }) {
+// A transit-style rail: CSS draws the line (solid on the bike, dotted on foot)
+// and the circle / square at the two stations, matching the map's pin shapes.
+function Timeline({ route }: { route: Route }) {
+  const list = useRef<HTMLOListElement>(null);
+  // Nudge each leg label toward the middle of its rail segment. It depends on
+  // how tall the station blocks render (names wrap), so it is measured after
+  // layout and again whenever the card changes width.
+  useLayoutEffect(() => {
+    const ol = list.current;
+    if (!ol) return;
+    const mid = (el: Element | null | undefined) => {
+      const b = el?.getBoundingClientRect();
+      return b ? b.top + b.height / 2 : 0;
+    };
+    const place = () => {
+      const legs = [...ol.querySelectorAll<HTMLElement>(".leg")];
+      for (const li of legs) li.style.setProperty("--nudge", "0px");
+      for (const li of legs) {
+        const top = mid(li.previousElementSibling?.querySelector(".step-mark"));
+        const bottom = mid(li.nextElementSibling?.querySelector(".step-mark"));
+        if (!top || !bottom) continue;
+        const label = mid(li.querySelector("strong"));
+        li.style.setProperty("--nudge", `${legNudge(top, label, bottom)}px`);
+      }
+    };
+    place();
+    const seen = new ResizeObserver(place);
+    seen.observe(ol);
+    return () => seen.disconnect();
+  }, [route]);
   return (
-    <div className="journey">
-      {route.wait_minutes > 0 && (
-        <div className="journey-row">
-          <span className="step-icon">
-            <Clock3 size={17} />
-          </span>
-          <div>
-            <strong>Wait {route.wait_minutes} min before leaving</strong>
-            <small>Availability improves at a later horizon</small>
-          </div>
-        </div>
-      )}
-      {route.pickup && (
-        <>
-          <div className="journey-row">
-            <span className="step-icon">
-              <Footprints size={17} />
-            </span>
-            <div>
-              <strong>Walk {route.pickup.walk_minutes} min</strong>
-              <small>To {route.pickup.name}</small>
-            </div>
-          </div>
-          <div className="journey-row station-step">
-            <span className="step-dot" />
-            <div>
-              <div className="step-title">
-                <strong>Pick up a bike</strong>
-                <time>{clock(route.pickup.estimated_arrival_time)}</time>
-              </div>
-              <small>{route.pickup.bikes} bikes in latest snapshot</small>
-              <span
-                className={
-                  "probability" + (route.pickup.probability < 0.8 ? " low" : "")
-                }
-              >
-                <Check size={13} />
-                {pct(route.pickup.probability)} estimated bike availability
-              </span>
-              <small>
-                Forecast for {clock(route.pickup.effective_prediction_time)} ·{" "}
-                {route.pickup.horizon_minutes}m horizon
-              </small>
-            </div>
-          </div>
-        </>
-      )}
-      <div className="journey-row">
-        <span className="step-icon">
-          <Bike size={18} />
-        </span>
-        <div>
-          <strong>Ride about {route.ride_minutes} min</strong>
-          <small>
-            {route.ride_method === "training_median"
-              ? "Based on historical rides"
-              : "Estimated from straight-line distance"}
-          </small>
-        </div>
-      </div>
-      <div className="journey-row station-step">
-        <span className="step-dot destination-dot" />
-        <div>
-          <div className="step-title">
-            <strong>Return your bike</strong>
-            <time>{clock(route.dropoff.estimated_arrival_time)}</time>
-          </div>
-          <small>
-            {route.dropoff.name} · {route.dropoff.docks} open docks in latest
-            snapshot
-          </small>
-          <span
-            className={
-              "probability" + (route.dropoff.probability < 0.8 ? " low" : "")
-            }
+    <ol className="timeline" ref={list}>
+      {timeline(route).map((s, i) => {
+        const Icon = LEG_ICON[s.kind];
+        return (
+          <li
+            key={i}
+            className={`step step-${s.kind}${Icon ? " leg" : ""}${s.low ? " low" : ""}`}
           >
-            <Check size={13} />
-            {pct(route.dropoff.probability)} estimated dock availability
-          </span>
-          <small>
-            Forecast for {clock(route.dropoff.effective_prediction_time)} ·{" "}
-            {route.dropoff.horizon_minutes}m horizon
-          </small>
-        </div>
-      </div>
-      <div className="journey-row">
-        <span className="step-icon">
-          <Footprints size={17} />
-        </span>
-        <div>
-          <strong>Walk {route.dropoff.walk_minutes} min</strong>
-          <small>Arrive at your destination</small>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function RouteDetails({
-  route,
-  plan,
-  loading,
-  label = "ESTIMATED JOURNEY",
-  onReplan,
-}: {
-  route: Route;
-  plan: Plan;
-  loading: boolean;
-  label?: string;
-  onReplan: (phase: "pickup" | "return") => void;
-}) {
-  return (
-    <>
-      <div className="route-summary">
-        <div>
-          <span className="eyebrow">{label}</span>
-          <strong>
-            {route.total_minutes}
-            <small> min</small>
-          </strong>
-        </div>
-        <span className="method-badge">
-          {plan.mode === "fixture" ? "Example · " : ""}
-          {plan.actual_method}
-        </span>
-      </div>
-      <Journey route={route} />
-      <details className="failure-controls">
-        <summary>Attempt failed? Find the next option</summary>
-        <p>
-          For replay, this advances the decision clock to the attempted arrival.
-          It is a hypothetical failure, not a revealed outcome.
-        </p>
-        {route.pickup && (
-          <button disabled={loading} onClick={() => onReplan("pickup")}>
-            No bike at pickup <ChevronRight size={14} />
-          </button>
-        )}
-        <button disabled={loading} onClick={() => onReplan("return")}>
-          No dock at return <ChevronRight size={14} />
-        </button>
-      </details>
-    </>
+            {Icon ? (
+              <span className="step-icon" aria-hidden>
+                <Icon size={15} strokeWidth={1.8} />
+              </span>
+            ) : (
+              <time>{s.time ? clock(s.time) : ""}</time>
+            )}
+            <span className="step-mark" aria-hidden />
+            <div>
+              <strong>{s.title}</strong>
+              {s.detail && <small>{s.detail}</small>}
+            </div>
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 
@@ -267,7 +217,8 @@ export default function App() {
   const [when, setWhen] = useState(HIST);
   const [offset, setOffset] = useState(0);
   const [walk, setWalk] = useState(5);
-  const [scenario, setScenario] = useState("normal");
+  // Fixture-only failure scenarios (stale data, missing model) stay for tests.
+  const [scenario] = useState("normal");
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [health, setHealth] = useState<Health | null>(null);
   const [registry, setRegistry] = useState<Station[]>([]);
@@ -279,7 +230,17 @@ export default function App() {
   const [selecting, setSelecting] = useState<"origin" | "destination" | null>(
     null,
   );
-  const [tab, setTab] = useState<"recommended" | "alternatives">("recommended");
+  const [settings, setSettings] = useState(false);
+  // Desktop floats the trip column over the map; map fits keep clear of it.
+  const [wide, setWide] = useState(
+    () => window.matchMedia("(min-width: 901px)").matches,
+  );
+  useEffect(() => {
+    const query = window.matchMedia("(min-width: 901px)");
+    const onChange = () => setWide(query.matches);
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
   const [shownRoute, setShownRoute] = useState<Route | null>(null);
   const [selectedAlternativeIndex, setSelectedAlternativeIndex] = useState<
     number | null
@@ -289,15 +250,21 @@ export default function App() {
   const mapRoute = routeOnMap(plan, shownRoute, preview);
   // Station details close like a map app's place panel: Esc or a click on the map.
   useEffect(() => {
-    if (!selected) return;
+    if (!selected && !settings) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setSelected(null);
+      if (e.key !== "Escape") return;
+      setSelected(null);
+      setSettings(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selected]);
+  }, [selected, settings]);
   const [reload, setReload] = useState(0);
   const [failed, setFailed] = useState<string[]>([]);
+  // What the last "attempt failed" replan changed; cleared with `failed`.
+  const [change, setChange] = useState<ReturnType<typeof replanChange> | null>(
+    null,
+  );
   // Endpoints of the plan on screen; the form may already hold new ones while
   // that plan is being replaced.
   const [routeOrigin, setRouteOrigin] = useState<Endpoint>(origin);
@@ -386,6 +353,7 @@ export default function App() {
     setShownRoute(null);
     setSelectedAlternativeIndex(null);
     setFailed([]);
+    setChange(null);
     setRouteOrigin(origin);
     setRouteDestination(destination);
   }, [mode, when, offset, walk, method, origin, destination, scenario, reload]);
@@ -399,6 +367,7 @@ export default function App() {
   }, [pendingRun]);
   function applyStory(id: string) {
     setStory(id);
+    setSettings(false);
     const s = STORIES.find((x) => x.id === id);
     if (!s) return;
     initialModeSelected.current = true;
@@ -428,10 +397,10 @@ export default function App() {
     stations.find((s) => s.id === id)?.name ?? id;
   function outcomeText(o: Outcome) {
     const where = `${o.phase === "pickup" ? "Pickup" : "Return"} at ${stationName(o.station_id)}`;
-    if (o.status === "unobservable") return `${where}: not observed`;
+    if (o.status === "unobservable") return `${where}: not recorded`;
     if (o.phase === "pickup")
-      return `${where}: ${o.status === "available" ? "bike available" : "no bike"} (${o.observed} bikes)`;
-    return `${where}: ${o.status === "available" ? "open dock" : "station full"} (${o.observed} open docks)`;
+      return `${where}: ${o.status === "available" ? `${o.observed} bikes there` : "no bikes"}`;
+    return `${where}: ${o.status === "available" ? `${o.observed} open docks` : "full"}`;
   }
   const stations = snap?.stations.length ? snap.stations : registry;
   const body = (): Request => {
@@ -456,6 +425,7 @@ export default function App() {
     setError("");
     setDidPlan(true);
     setFailed([]);
+    setChange(null);
     setRevealed(null);
     setBaseline(null);
     setWider(null);
@@ -467,7 +437,6 @@ export default function App() {
       setPlan(p);
       setShownRoute(p.primary);
       setSelectedAlternativeIndex(null);
-      setTab("recommended");
       // Sparse short-walk result: quietly check the next limit and offer it only if it clearly helps.
       const w = nextWalk(walk);
       if (w !== null && needsWiderWalk(p)) {
@@ -517,12 +486,12 @@ export default function App() {
     };
     try {
       const p = await api<Plan>("/replan", request, ctrl.signal);
+      setChange(replanChange(shownRoute, phase, p));
       setPlan(p);
       setShownRoute(p.primary);
       setSelectedAlternativeIndex(null);
       setRouteOrigin(station.id);
       setFailed(failedIds);
-      setTab("recommended");
       const params = new URLSearchParams({
         mode,
         scenario,
@@ -619,17 +588,67 @@ export default function App() {
       </div>
     );
   }
+  // Why the plan skipped a station the rider named, said on that station's map
+  // tag. A plan option that stops there gives the arrival time to check.
+  const routeStops = plan ? [plan.primary, ...plan.backups] : [];
+  const originStation =
+    typeof routeOrigin === "string"
+      ? stations.find((s) => s.id === routeOrigin)
+      : undefined;
+  const destStation =
+    typeof routeDestination === "string"
+      ? destinationStation(routeDestination, stations)
+      : undefined;
+  const startStop =
+    routeStops.find((r) => r?.pickup?.id === originStation?.id)?.pickup ??
+    mapRoute?.pickup;
+  const endStop =
+    routeStops.find((r) => r?.dropoff.id === destStation?.id)?.dropoff ??
+    mapRoute?.dropoff;
+  const notes = mapRoute
+    ? {
+        start:
+          (mapRoute.pickup &&
+            startStop &&
+            skipNote(
+              "start",
+              originStation,
+              mapRoute.pickup.id,
+              startStop.horizon_minutes,
+              clock(startStop.effective_prediction_time),
+            )) ||
+          undefined,
+        end:
+          (endStop &&
+            skipNote(
+              "end",
+              destStation,
+              mapRoute.dropoff.id,
+              endStop.horizon_minutes,
+              clock(endStop.effective_prediction_time),
+            )) ||
+          undefined,
+      }
+    : undefined;
+  // The header names the data in two parts: a small tag, then the moment.
+  const modeTag =
+    mode === "live" ? "Live" : mode === "fixture" ? "Example" : "Replay";
+  const modeTime =
+    mode === "live"
+      ? "Now in Chicago"
+      : mode === "replay" && when
+        ? replayDate.format(new Date(historical(when)))
+        : "Sample data";
+  const allRoutes = plan
+    ? [plan.primary, ...plan.backups].filter((r): r is Route => !!r)
+    : [];
   return (
     <div className="app-shell">
       <header className="topbar">
         <a className="brand" href="/" aria-label="BikeFlow home">
-          <span className="brand-symbol">
-            <Bike size={24} />
-          </span>
           BikeFlow<span className="ai-tag">AI</span>
         </a>
         <nav>
-          <span className="nav-active">Trip planner</span>
           <button className="nav-link" onClick={() => setGuide(true)}>
             <CircleHelp size={14} /> How it works
           </button>
@@ -638,95 +657,84 @@ export default function App() {
             target="_blank"
             rel="noreferrer"
           >
-            About the project <ArrowRight size={13} />
+            About
           </a>
         </nav>
-        <span className="city-label">
-          <MapPin size={14} /> Chicago, IL
-        </span>
-      </header>
-      <main className="workspace">
-        <aside className="planner-panel">
-          <div className="eyebrow">LESS GUESSWORK. MORE RIDING.</div>
-          <h1>
-            A better
-            <br />
-            way there<span>.</span>
-          </h1>
-          <p className="intro">
-            Find a bike now.
-            <br />A place to dock when you arrive.
-          </p>
-          <div className="mode-switch" aria-label="Data mode">
-            {(["fixture", "replay", "live"] as Mode[]).map((m) => (
-              <button
-                key={m}
-                className={mode === m ? "selected" : ""}
-                onClick={() => {
-                  initialModeSelected.current = true;
-                  setMode(m);
-                }}
-              >
-                {m === "live" && <span className="live-dot" />}
-                {labels[m]}
-              </button>
-            ))}
+        <div className="topbar-right">
+          <div className="session" role="group" aria-label="Demo data">
+            <button
+              className="clock-chip"
+              onClick={() => setSettings((s) => !s)}
+              title="Change the replay time"
+            >
+              <span className={`mode-tag mode-${mode}`}>{modeTag}</span>
+              {modeTime}
+            </button>
+            <button
+              className="settings-btn"
+              aria-expanded={settings}
+              aria-controls="demo-settings"
+              aria-label="Demo settings"
+              title="Demo settings"
+              onClick={() => setSettings((s) => !s)}
+            >
+              <Settings2 size={16} />
+            </button>
           </div>
-          <div className="mode-note">
-            {mode === "fixture" ? (
-              <>
-                <Info size={14} /> Synthetic examples · not model results
-              </>
-            ) : mode === "replay" ? (
-              <>
-                <Clock3 size={14} /> Historical data · summer 2021
-              </>
-            ) : (
-              <>
-                <RefreshCw size={14} /> Current GBFS · experimental predictions
-              </>
-            )}
-          </div>
-          {mode === "replay" && health?.replay_data_ready && (
-            <label className="field-label story-picker">
-              Demo story <span>real 2021 replay</span>
-              <select
-                value={story}
-                onChange={(e) => applyStory(e.target.value)}
-              >
-                <option value="">Choose a guided scenario…</option>
-                {STORIES.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              submit();
-            }}
+        </div>
+        {settings && (
+          <section
+            id="demo-settings"
+            className="settings-pop"
+            aria-label="Demo settings"
           >
-            <div className="endpoints">
-              {endpointInput("origin", origin, setOrigin)}
+            <div className="settings-head">
+              <strong>Demo settings</strong>
               <button
-                className="swap"
-                type="button"
-                aria-label="Swap origin and destination"
-                onClick={() => {
-                  setOrigin(destination);
-                  setDestination(origin);
-                }}
+                className="icon-btn"
+                aria-label="Close demo settings"
+                onClick={() => setSettings(false)}
               >
-                <ArrowUpDown size={15} />
+                <X size={16} />
               </button>
-              {endpointInput("destination", destination, setDestination)}
             </div>
+            <div className="field-label">
+              Data
+              <div className="mode-switch" role="group" aria-label="Data">
+                {(["replay", "live"] as Mode[]).map((m) => (
+                  <button
+                    key={m}
+                    className={mode === m ? "selected" : ""}
+                    aria-pressed={mode === m}
+                    onClick={() => {
+                      initialModeSelected.current = true;
+                      setMode(m);
+                    }}
+                  >
+                    {m === "live" ? "Live now" : "Summer 2021 replay"}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {mode === "replay" && health?.replay_data_ready && (
+              <label className="field-label">
+                Story
+                <select
+                  value={story}
+                  onChange={(e) => applyStory(e.target.value)}
+                >
+                  <option value="">Choose a real moment…</option>
+                  {STORIES.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             {mode !== "live" && (
               <label className="field-label">
-                Replay clock <span>Chicago time</span>
+                Replay time <span>Chicago</span>
                 <input
                   type="datetime-local"
                   value={when}
@@ -742,75 +750,28 @@ export default function App() {
                 />
               </label>
             )}
-            <div className="form-two">
-              <label className="field-label">
-                Departure
-                <select
-                  value={offset}
-                  onChange={(e) => setOffset(+e.target.value)}
-                >
-                  <option value={0}>
-                    {mode === "live" ? "Now" : "At replay clock"}
+            <label className="field-label">
+              Planning method
+              <select
+                value={method}
+                onChange={(e) => setMethod(e.target.value as Method)}
+              >
+                {Object.entries(methods).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
                   </option>
-                  <option value={10}>In 10 minutes</option>
-                  <option value={20}>In 20 minutes</option>
-                </select>
-              </label>
-              <label className="field-label">
-                Planning method
-                <select
-                  value={method}
-                  onChange={(e) => setMethod(e.target.value as Method)}
-                >
-                  {Object.entries(methods).map(([k, v]) => (
-                    <option key={k} value={k}>
-                      {k} · {v}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <button
-              className="primary-btn"
-              disabled={loading || loadingMap || !stations.length}
-              type="submit"
-            >
-              {loading ? (
-                <>
-                  <RefreshCw size={18} className="spin" />
-                  Finding your way…
-                </>
-              ) : (
-                <>
-                  Find my ride <ArrowRight size={18} />
-                </>
-              )}
-            </button>
-          </form>
-          {mode === "fixture" && (
-            <div className="demo-controls">
-              <label className="field-label">
-                Demo scenario
-                <select
-                  value={scenario}
-                  onChange={(e) => setScenario(e.target.value)}
-                >
-                  <option value="normal">Morning commute</option>
-                  <option value="model-missing">Missing model → B2</option>
-                  <option value="stale">Stale station data</option>
-                </select>
-              </label>
-            </div>
-          )}
-          <div className="panel-footer">
-            <ShieldCheck size={16} />
-            <span>
-              Estimates, never a reservation.
-              <br />
-              Check station availability before riding.
-            </span>
-          </div>
-        </aside>
+                ))}
+              </select>
+            </label>
+            <p className="settings-note">
+              {mode === "live"
+                ? "Live counts from Divvy, with a model trained on 2021 data."
+                : "Real station counts from 2021, replayed minute by minute."}
+            </p>
+          </section>
+        )}
+      </header>
+      <main className="workspace">
         <section className="map-panel" aria-label="Chicago station map">
           <RideMap
             layer={layer}
@@ -818,11 +779,7 @@ export default function App() {
             walkLimit={walk}
             stations={snap?.stations || []}
             route={mapRoute}
-            frame={
-              plan && tab === "alternatives" && selectedAlternativeIndex === null
-                ? [plan.primary, ...plan.backups].filter((r): r is Route => !!r)
-                : undefined
-            }
+            frame={allRoutes.length ? allRoutes : undefined}
             origin={mapRoute ? routeOrigin : origin}
             destination={mapRoute ? routeDestination : destination}
             selecting={selecting}
@@ -836,16 +793,10 @@ export default function App() {
             outcomes={
               revealed && revealed.route === mapRoute ? revealed : undefined
             }
+            notes={notes}
+            inset={wide ? 404 : 0}
           />
           <div className="map-top">
-            <span className="map-chip">
-              <span className="live-dot" />
-              {mode === "fixture"
-                ? "EXAMPLE DATA"
-                : mode === "replay"
-                  ? "HISTORICAL REPLAY"
-                  : "LIVE STATIONS"}
-            </span>
             {/* With a trip shown, each end is already colored for what it needs. */}
             {!mapRoute && (
               <div className="layer-switch" role="group" aria-label="Map view">
@@ -854,25 +805,26 @@ export default function App() {
                   aria-pressed={layer === "bike"}
                   onClick={() => setLayer("bike")}
                 >
-                  <Bike size={13} /> Pickup · bikes
+                  Find a bike
                 </button>
                 <button
                   className={layer === "dock" ? "selected" : ""}
                   aria-pressed={layer === "dock"}
                   onClick={() => setLayer("dock")}
                 >
-                  <Layers size={13} /> Return · docks
+                  Find a dock
                 </button>
               </div>
             )}
             <button
               className="map-refresh"
               aria-label="Refresh station data"
+              title="Refresh station data"
               onClick={() => {
                 setReload((r) => r + 1);
               }}
             >
-              <RefreshCw size={16} className={loadingMap ? "spin" : ""} />
+              <RefreshCw size={15} className={loadingMap ? "spin" : ""} />
             </button>
           </div>
           {selecting && (
@@ -887,17 +839,10 @@ export default function App() {
               </button>
             </div>
           )}
-          {mode === "fixture" && (
-            <div className="example-watermark">
-              EXAMPLE
-              <br />
-              <small>Synthetic station data</small>
-            </div>
-          )}
           {selected && (
             <div className="station-card">
               <div className="station-card-title">
-                <span className="eyebrow">STATION FORECAST</span>
+                <h3>{selected.name}</h3>
                 <button
                   className="icon-btn"
                   aria-label="Close station details"
@@ -906,89 +851,112 @@ export default function App() {
                   <X size={16} />
                 </button>
               </div>
-              <h3>{selected.name}</h3>
               <div className="counts">
                 <span>
-                  <Bike size={17} />
                   <b>{selected.bikes}</b> bikes
                 </span>
                 <span>
-                  <Layers size={17} />
-                  <b>{selected.docks}</b> docks
+                  <b>{selected.docks}</b> open docks
                 </span>
               </div>
               <table>
                 <thead>
                   <tr>
-                    <th>Horizon</th>
-                    <th>Bike</th>
-                    <th>Dock</th>
+                    <th>In</th>
+                    <th>Bike there</th>
+                    <th>Room to dock</th>
                   </tr>
                 </thead>
                 <tbody>
                   {[10, 20, 30, 40, 50, 60].map((h) => (
                     <tr key={h}>
-                      <td>+{h} min</td>
+                      <td>{h} min</td>
                       <td>{pct(selected.forecast[h]?.p_bike ?? null)}</td>
                       <td>{pct(selected.forecast[h]?.p_dock ?? null)}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-              <small>
-                Snapshot age: {selected.data_age_seconds}s · availability
-                estimates
-              </small>
             </div>
           )}
-          <div className="map-bottom">
-            {/* Markers are labelled on the map; the legend only explains colors. */}
-            <div className="map-legend" aria-label="Map colors">
-              <span>
-                <i style={{ background: COLORS.ok }} />
-                {mapRoute
-                  ? "Likely when you get there"
-                  : `${layer === "bike" ? "Bikes" : "Open docks"} likely in ${RISK_HORIZON} min`}
-              </span>
-              <span>
-                <i style={{ background: COLORS.risk }} />
-                {mapRoute
-                  ? "Might run out by then"
-                  : `Might run out in ${RISK_HORIZON} min`}
-              </span>
-              <span>
-                <i style={{ background: COLORS.empty }} />
-                {mapRoute
-                  ? "Empty or full now"
-                  : layer === "bike"
-                    ? "Empty now"
-                    : "Full now"}
-              </span>
-              {mapRoute && (
-                <span>
-                  <i className="legend-off" />
-                  Beyond your {walk}-min walk
-                </span>
-              )}
-            </div>
-          </div>
         </section>
-        <aside
-          className="results-panel"
-          aria-label="Trip results"
-          aria-live="polite"
-        >
-          <div className="results-heading">
-            <span className="eyebrow">YOUR NEXT RIDE</span>
-            <span className="station-count">
-              {snap?.stations.length || 32} stations
-            </span>
-          </div>
-          <h2>
-            {plan?.primary
-              ? "A little planning.\nA smoother ride."
-              : "Good rides start\nwith a plan."}
-          </h2>
+        <div className="trip-column">
+          <section className="search-card" aria-label="Your trip">
+            {!didPlan && (
+              <>
+                <h1>Where are you riding?</h1>
+                <p className="search-intro">
+                  We check what will be there when you arrive, not just what is
+                  there now.
+                </p>
+              </>
+            )}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                submit();
+              }}
+            >
+              <div className="endpoints">
+                {endpointInput("origin", origin, setOrigin)}
+                <button
+                  className="swap"
+                  type="button"
+                  aria-label="Swap origin and destination"
+                  onClick={() => {
+                    setOrigin(destination);
+                    setDestination(origin);
+                  }}
+                >
+                  <ArrowUpDown size={14} />
+                </button>
+                {endpointInput("destination", destination, setDestination)}
+              </div>
+              <div className="trip-options">
+                <select
+                  className="chip-select"
+                  aria-label="When to leave"
+                  value={offset}
+                  onChange={(e) => setOffset(+e.target.value)}
+                >
+                  <option value={0}>Leave now</option>
+                  <option value={10}>Leave in 10 min</option>
+                  <option value={20}>Leave in 20 min</option>
+                </select>
+                <WalkChoice
+                  walk={walk}
+                  current={plan}
+                  wider={loading || failed.length ? null : wider}
+                  onChange={setWalk}
+                />
+              </div>
+              {!didPlan && (
+                <button
+                  className="primary-btn"
+                  disabled={loading || loadingMap || !stations.length}
+                  type="submit"
+                >
+                  {loading ? "Finding your way…" : "Find my ride"}
+                </button>
+              )}
+            </form>
+            {!didPlan && mode === "replay" && health?.replay_data_ready && (
+              <div className="story-list">
+                <span className="eyebrow">
+                  Or try a real moment from summer 2021
+                </span>
+                {STORIES.map((s) => (
+                  <button key={s.id} onClick={() => applyStory(s.id)}>
+                    <span>
+                      <strong>{s.name}</strong>
+                      <small>{s.blurb}</small>
+                    </span>
+                    <ChevronRight size={16} />
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
           {error && (
             <div className="error-box" role="alert">
               <TriangleAlert size={18} />
@@ -998,92 +966,142 @@ export default function App() {
               </div>
             </div>
           )}
-          {!plan && !loading && (
-            <div className="empty-state">
-              <div className="empty-illustration">
-                <Bike size={48} strokeWidth={1.15} />
-                <span className="illustration-path" />
-                <MapPin size={26} strokeWidth={1.2} />
+          {health && health.status !== "ready" && (
+            <div className="error-box" role="status">
+              <Info size={18} />
+              <div>
+                <strong>Forecasts are offline</strong>
+                <p>Station counts still show; plans use current counts only.</p>
               </div>
-              <h3>Your ride, one step ahead.</h3>
-              <p>
-                We look beyond today’s bike count to help you find a bike and an
-                open dock at arrival.
-              </p>
-              <div className="how-row">
-                <span>01</span>Pick a demo story or your own trip
-              </div>
-              <div className="how-row">
-                <span>02</span>Read the bike and dock forecast
-              </div>
-              <div className="how-row">
-                <span>03</span>Reveal what really happened
-              </div>
-              <button className="compare-btn" onClick={() => setGuide(true)}>
-                <CircleHelp size={13} /> How it works
-              </button>
             </div>
           )}
           {loading && !plan && (
-            <div className="loading-state">
-              <RefreshCw size={24} className="spin" />
-              <p>Checking stations and arrival horizons…</p>
-            </div>
+            <section className="route-card loading-state" role="status">
+              <RefreshCw size={18} className="spin" /> Finding your way…
+            </section>
           )}
           {plan && (
-            <WalkChoice
-              walk={walk}
-              current={plan}
-              wider={loading || failed.length ? null : wider}
-              onChange={setWalk}
-            />
-          )}
-          {loading && plan && (
-            <p className="updating-note" role="status">
-              <RefreshCw size={13} className="spin" /> Updating for your changes…
-            </p>
-          )}
-          {plan && (
-            <div className={loading ? "plan-view stale" : "plan-view"} aria-busy={loading}>
-              <div className="result-tabs">
-                <button
-                  className={tab === "recommended" ? "active" : ""}
-                  onClick={() => {
-                    setTab("recommended");
-                    setSelectedAlternativeIndex(null);
-                    setShownRoute(plan.primary);
-                  }}
-                >
-                  Recommended
-                </button>
-                <button
-                  className={tab === "alternatives" ? "active" : ""}
-                  onClick={() => {
-                    setTab("alternatives");
-                    setSelectedAlternativeIndex(null);
-                    setShownRoute(null);
-                  }}
-                >
-                  Alternatives <span>{plan.backups.length}</span>
-                </button>
-              </div>
-              {plan.status === "no_plan" ? (
-                <div className="no-plan">
-                  <TriangleAlert size={30} />
-                  <h3>No feasible ride yet</h3>
-                  <p>{plan.no_plan_reason}</p>
-                  <p>
-                    Try another endpoint, a shorter departure offset, or a
-                    longer walk above.
-                  </p>
+            <section
+              className={loading ? "route-card stale" : "route-card"}
+              aria-label="Your ride"
+              aria-busy={loading}
+              aria-live="polite"
+            >
+              {change && (
+                <div className="replan-notice" role="status">
+                  <strong>{change.headline}</strong>
+                  <ul>
+                    {change.rows.map((r) => (
+                      <li key={r}>{r}</li>
+                    ))}
+                  </ul>
                 </div>
-              ) : tab === "recommended" && shownRoute ? (
+              )}
+              {plan.status === "no_plan" || !shownRoute ? (
+                <div className="no-plan">
+                  <h2 className="route-headline">
+                    No ride within a {walk}-min walk
+                  </h2>
+                  <p>{plan.no_plan_reason}</p>
+                  <p>Try a longer walk or another station.</p>
+                </div>
+              ) : (
                 <>
-                  <MethodNotice plan={plan} walk={walk} />
+                  {selectedAlternativeIndex !== null && (
+                    <button
+                      className="text-link back-link"
+                      onClick={() => {
+                        setSelectedAlternativeIndex(null);
+                        setShownRoute(plan.primary);
+                      }}
+                    >
+                      <ChevronLeft size={14} /> Back to the recommended route
+                    </button>
+                  )}
+                  <h2 className="route-headline">
+                    {Math.round(shownRoute.total_minutes)}
+                    <span> min</span>
+                  </h2>
+                  <p className="route-arrive">
+                    {goWord(shownRoute)}, arrive{" "}
+                    {clock(arrivalTime(shownRoute))}
+                  </p>
+                  <Timeline route={shownRoute} />
+                  {mode === "replay" && !revealed && (
+                    <button
+                      className="secondary-btn"
+                      onClick={reveal}
+                      disabled={revealing}
+                    >
+                      {revealing
+                        ? "Checking the 2021 records…"
+                        : "See what really happened"}
+                    </button>
+                  )}
+                  {revealed && (
+                    <div className="what-happened">
+                      <h3>What really happened</h3>
+                      <ul className="outcomes">
+                        {revealed.ours.map((o, i) => (
+                          <li key={i} className={o.status}>
+                            {outcomeText(o)}
+                          </li>
+                        ))}
+                      </ul>
+                      {revealed.compared && (
+                        <>
+                          <h3>An app showing only current counts</h3>
+                          {!revealed.b1Route ? (
+                            <p className="outcomes-same">
+                              Would have found no ride within your walk.
+                            </p>
+                          ) : revealed.b1.length ? (
+                            <ul className="outcomes">
+                              {revealed.b1.map((o, i) => (
+                                <li key={i} className={o.status}>
+                                  {outcomeText(o)}
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <p className="outcomes-same">
+                              Would have picked the same stations.
+                            </p>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
+                  <details className="fold">
+                    <summary>Something went wrong at a station?</summary>
+                    <p>Tell us what happened and we’ll plan from there.</p>
+                    <div className="fold-actions">
+                      {shownRoute.pickup && (
+                        <button
+                          disabled={loading}
+                          onClick={() => replan("pickup")}
+                        >
+                          No bike at pickup <ChevronRight size={14} />
+                        </button>
+                      )}
+                      <button
+                        disabled={loading}
+                        onClick={() => replan("return")}
+                      >
+                        No dock at return <ChevronRight size={14} />
+                      </button>
+                    </div>
+                  </details>
+                </>
+              )}
+              <details className="fold">
+                <summary>Why this route?</summary>
+                <MethodNotice plan={plan} walk={walk} />
+                {shownRoute && (
                   <DockInsight
                     route={shownRoute}
                     plan={plan}
-                    destination={destination}
+                    destination={routeDestination}
                     stations={snap?.stations || []}
                     baseline={baseline}
                     comparing={comparing}
@@ -1093,177 +1111,72 @@ export default function App() {
                         : null
                     }
                   />
-                  <RouteDetails
-                    route={shownRoute}
-                    plan={plan}
-                    loading={loading}
-                    onReplan={replan}
-                  />
-                </>
-              ) : (
-                <div className="alternatives">
-                  {selectedAlternativeIndex !== null && shownRoute ? (
-                    <>
-                      <button
-                        className="alternative-back"
-                        onClick={() => {
-                          setSelectedAlternativeIndex(null);
-                          setShownRoute(null);
-                        }}
-                      >
-                        <ChevronLeft size={15} /> Back to alternatives
-                      </button>
-                      <RouteDetails
-                        route={shownRoute}
-                        plan={plan}
-                        loading={loading}
-                        label={`ALTERNATIVE OPTION ${selectedAlternativeIndex + 2}`}
-                        onReplan={replan}
-                      />
-                    </>
-                  ) : (
-                    <>
-                      <p>
-                        Other plans available at the initial decision time.
-                        Replan after an actual failed attempt.
-                      </p>
-                      {plan.backups.map((r, i) => (
-                        <button
-                          className="alternative"
-                          key={i}
-                          onMouseEnter={() => setPreview(i)}
-                          onMouseLeave={() => setPreview(null)}
-                          onFocus={() => setPreview(i)}
-                          onBlur={() => setPreview(null)}
-                          onClick={() => {
-                            setSelectedAlternativeIndex(i);
-                            setShownRoute(r);
-                            setPreview(null);
-                          }}
-                        >
-                          <div>
-                            <span className="eyebrow">
-                              OPTION {i + 2} · {r.total_minutes} MIN
-                            </span>
-                            <strong>
-                              {r.pickup?.name || "Continue riding"}
-                            </strong>
-                            <small>to {r.dropoff.name}</small>
-                            <span>
-                              {r.pickup
-                                ? `${pct(r.pickup.probability)} bike · `
-                                : ""}
-                              {pct(r.dropoff.probability)} dock
-                            </span>
-                          </div>
-                          <ArrowRight size={18} />
-                        </button>
-                      ))}
-                      {!plan.backups.length && (
-                        <p>No additional station pairs fit your limits.</p>
-                      )}
-                    </>
-                  )}
-                </div>
-              )}
-              {mode === "replay" &&
-                shownRoute &&
-                (tab === "recommended" ||
-                  selectedAlternativeIndex !== null) && (
-                  <div className="failure-controls">
-                    {!revealed && (
-                      <button onClick={reveal} disabled={revealing}>
-                        {revealing
-                          ? "Checking the 2021 records…"
-                          : "Reveal historical outcomes"}{" "}
-                        <ChevronRight size={14} />
-                      </button>
-                    )}
-                    {revealed && (
-                      <>
-                        <h4 className="outcomes-title">What happened</h4>
-                        <ul className="outcomes">
-                          {revealed.ours.map((o, i) => (
-                            <li key={i} className={o.status}>
-                              {outcomeText(o)}
-                            </li>
-                          ))}
-                        </ul>
-                        {revealed.compared && (
-                          <>
-                            <h4 className="outcomes-title">
-                              Current-count app (B1)
-                            </h4>
-                            {!revealed.b1Route ? (
-                              <p className="outcomes-same">
-                                Found no ride within your walking limit.
-                              </p>
-                            ) : revealed.b1.length ? (
-                              <ul className="outcomes">
-                                {revealed.b1.map((o, i) => (
-                                  <li key={i} className={o.status}>
-                                    {outcomeText(o)}
-                                  </li>
-                                ))}
-                              </ul>
-                            ) : (
-                              <p className="outcomes-same">
-                                Would have picked the same stations.
-                              </p>
-                            )}
-                          </>
-                        )}
-                        <p>{revealed.warning}</p>
-                      </>
-                    )}
-                  </div>
                 )}
-              <div className="warnings">
-                {plan.warnings.map((w, i) => (
-                  <div key={i}>
-                    <Info size={14} />
-                    <span>{w}</span>
-                  </div>
-                ))}
-              </div>
-              <details className="diagnostics">
-                <summary>Plan details</summary>
-                <dl>
-                  <dt>Decision clock</dt>
-                  <dd>{clock(plan.decision_time)} Chicago</dd>
-                  <dt>Requested / used</dt>
+                <div className="warnings">
+                  {[...plan.warnings, ...(revealed ? [revealed.warning] : [])]
+                    .filter(Boolean)
+                    .map((w, i) => (
+                      <div key={i}>
+                        <Info size={13} />
+                        <span>{w}</span>
+                      </div>
+                    ))}
+                </div>
+                <dl className="diagnostics">
+                  <dt>Method</dt>
                   <dd>
-                    {plan.requested_method} / {plan.actual_method}
+                    {methods[plan.requested_method]} ·{" "}
+                    {plan.requested_method === plan.actual_method
+                      ? plan.actual_method
+                      : `${plan.requested_method} → ${plan.actual_method}`}
                   </dd>
+                  <dt>Decision time</dt>
+                  <dd>{clock(plan.decision_time)} Chicago</dd>
                   <dt>Model</dt>
                   <dd>{plan.model_version || "No model loaded"}</dd>
                   <dt>Data age</dt>
-                  <dd>{plan.data_age_seconds ?? "—"} seconds</dd>
-                  <dt>API time</dt>
-                  <dd>{plan.latency_ms} ms</dd>
+                  <dd>{plan.data_age_seconds ?? "—"} s</dd>
                   <dt>Request</dt>
-                  <dd>{plan.request_id}</dd>
+                  <dd>
+                    {plan.request_id} · {plan.latency_ms} ms
+                  </dd>
                 </dl>
               </details>
-            </div>
+              {plan.backups.length > 0 && (
+                <details className="fold">
+                  <summary>Other routes ({plan.backups.length})</summary>
+                  {plan.backups.map((r, i) => (
+                    <button
+                      className={
+                        "alternative" +
+                        (selectedAlternativeIndex === i ? " selected" : "")
+                      }
+                      key={i}
+                      onMouseEnter={() => setPreview(i)}
+                      onMouseLeave={() => setPreview(null)}
+                      onFocus={() => setPreview(i)}
+                      onBlur={() => setPreview(null)}
+                      onClick={() => {
+                        setSelectedAlternativeIndex(i);
+                        setShownRoute(r);
+                        setPreview(null);
+                      }}
+                    >
+                      <span>
+                        <strong>{headline(r)}</strong>
+                        <small>
+                          {r.pickup ? `${r.pickup.name} → ` : ""}
+                          {r.dropoff.name}
+                        </small>
+                      </span>
+                      <ArrowRight size={16} />
+                    </button>
+                  ))}
+                </details>
+              )}
+            </section>
           )}
-          {!didPlan &&
-            snap?.warnings.map((w, i) => (
-              <div className="initial-warning" key={i}>
-                <Info size={14} />
-                {w}
-              </div>
-            ))}
-          <div className="service-status">
-            <i className={health?.status === "ready" ? "ready" : ""} />
-            {health
-              ? `Model service ${health.status}`
-              : "Connecting to local API…"}
-            {health && !health.replay_data_ready && (
-              <span>Replay data not prepared</span>
-            )}
-          </div>
-        </aside>
+        </div>
       </main>
       {guide && (
         <Onboarding
@@ -1276,28 +1189,59 @@ export default function App() {
         />
       )}
       <footer className="site-footer">
-        <span>
-          BIKEFLOW AI <b> / </b> DIVVY · CHICAGO
-        </span>
-        <details>
-          <summary>Data sources &amp; important information</summary>
-          <p>
-            City of Chicago historical station data · Official Divvy trips and
-            GBFS · OpenStreetMap contributors. Probabilities are estimates from
-            summer 2021 models. Example mode uses synthetic data. Availability
-            is not guaranteed.
-          </p>
-          <p>
-            This site provides applications using data that has been modified
-            for use from its original source, www.cityofchicago.org, the
-            official website of the City of Chicago. The City of Chicago makes
-            no claims as to the content, accuracy, timeliness, or completeness
-            of any of the data provided at this site. The data provided at this
-            site is subject to change at any time. It is understood that the
-            data provided at this site is being used at one’s own risk.
-          </p>
-        </details>
-        <span>Built for the ride ahead.</span>
+        {/* Markers are labelled on the map; the legend only explains colors. */}
+        <div className="map-legend" aria-label="Map colors">
+          <span>
+            <i style={{ background: COLORS.ok }} />
+            {mapRoute
+              ? "Likely there when you arrive"
+              : `${layer === "bike" ? "Bikes" : "Open docks"} likely in ${RISK_HORIZON} min`}
+          </span>
+          <span>
+            <i style={{ background: COLORS.risk }} />
+            {mapRoute
+              ? "Might run out by then"
+              : `Might run out in ${RISK_HORIZON} min`}
+          </span>
+          <span>
+            <i style={{ background: COLORS.empty }} />
+            {mapRoute
+              ? "Empty or full now"
+              : layer === "bike"
+                ? "Empty now"
+                : "Full now"}
+          </span>
+          {mapRoute && (
+            <span>
+              <i className="legend-off" />
+              Beyond your {walk}-min walk
+            </span>
+          )}
+        </div>
+        <div className="footer-meta">
+          <span>Estimates, never a reservation</span>
+          <details className="data-sources">
+            <summary>Data sources</summary>
+            <div className="data-pop">
+              <p>
+                City of Chicago historical station data · Official Divvy trips
+                and GBFS · OpenStreetMap contributors. Probabilities are
+                estimates from summer 2021 models. Availability is not
+                guaranteed.
+              </p>
+              <p>
+                This site provides applications using data that has been
+                modified for use from its original source,
+                www.cityofchicago.org, the official website of the City of
+                Chicago. The City of Chicago makes no claims as to the content,
+                accuracy, timeliness, or completeness of any of the data
+                provided at this site. The data provided at this site is subject
+                to change at any time. It is understood that the data provided
+                at this site is being used at one’s own risk.
+              </p>
+            </div>
+          </details>
+        </div>
       </footer>
     </div>
   );

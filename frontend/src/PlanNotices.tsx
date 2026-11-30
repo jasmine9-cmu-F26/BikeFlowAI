@@ -65,16 +65,15 @@ export function widerRows(current: Plan, wider: Plan) {
   return rows;
 }
 
-const REASON_TAG = {
-  possible: "makes it possible",
-  safer: "safer",
-  backup: "adds a backup",
+const REASON_TEXT = {
+  possible: "makes this trip possible",
+  safer: "is a safer bet",
+  backup: "adds a backup option",
 };
 
 /**
- * The walking limit, set on the result rather than in the form: each choice
- * replans in place, the longer walk is tagged when it clearly helps, and the
- * rider can always switch back.
+ * The walking limit as a compact switch: each choice replans in place, and a
+ * longer walk that clearly helps is offered in one line the rider can tap.
  */
 export function WalkChoice({
   walk,
@@ -83,42 +82,47 @@ export function WalkChoice({
   onChange,
 }: {
   walk: number;
-  current: Plan;
+  current: Plan | null;
   wider: { walk: number; plan: Plan } | null;
   onChange: (walk: number) => void;
 }) {
-  const reason = wider ? widerReason(current, wider.plan) : null;
+  const reason = wider && current ? widerReason(current, wider.plan) : null;
   return (
-    <section className="walk-choice" aria-label="Walking limit">
-      <div className="walk-choice-row">
-        <span className="walk-choice-label">
-          <Footprints size={13} /> Walk at each end
+    <div className="walk-choice">
+      <div className="walk-segments" role="radiogroup" aria-label="Walk up to">
+        <span className="walk-choice-label" aria-hidden>
+          <Footprints size={13} /> Walk ≤
         </span>
-        <div className="walk-segments" role="radiogroup" aria-label="Walk up to">
-          {WALK_CHOICES.map((n) => (
-            <button
-              key={n}
-              role="radio"
-              aria-checked={n === walk}
-              className={
-                (n === walk ? "selected" : "") +
-                (wider?.walk === n ? " suggested" : "")
-              }
-              onClick={() => onChange(n)}
-            >
-              ≤ {n} min
-              {wider?.walk === n && reason && <small>{REASON_TAG[reason]}</small>}
-            </button>
-          ))}
-        </div>
+        {WALK_CHOICES.map((n) => (
+          <button
+            key={n}
+            type="button"
+            role="radio"
+            aria-checked={n === walk}
+            aria-label={`${n} minutes`}
+            className={
+              (n === walk ? "selected" : "") +
+              (wider?.walk === n ? " suggested" : "")
+            }
+            onClick={() => onChange(n)}
+          >
+            {n}
+          </button>
+        ))}
+        <span className="walk-choice-unit" aria-hidden>
+          min
+        </span>
       </div>
-      {wider && (
-        <p className="walk-choice-hint">
-          <strong>{wider.walk} min:</strong>{" "}
-          {widerRows(current, wider.plan).join(" · ")}
-        </p>
+      {wider && reason && (
+        <button
+          type="button"
+          className="walk-choice-hint"
+          onClick={() => onChange(wider.walk)}
+        >
+          A {wider.walk}-min walk {REASON_TEXT[reason]}
+        </button>
       )}
-    </section>
+    </div>
   );
 }
 
