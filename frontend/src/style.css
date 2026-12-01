@@ -472,6 +472,12 @@ h1 > span {
   border: 1px solid #cfd8cd;
   border-radius: 3px;
 }
+/* When a route leg leaves the pin to the right, the tag moves left of it. */
+.trip-pin.label-left .pin-label,
+.trip-endpoint.label-left .pin-label {
+  left: auto;
+  right: 16px;
+}
 .trip-endpoint .endpoint-label {
   font-weight: 500;
   color: #4f6153;

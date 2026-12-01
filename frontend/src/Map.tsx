@@ -8,6 +8,7 @@ import {
   useMapEvents,
 } from "react-leaflet";
 import { divIcon } from "leaflet";
+import { labelSide, type LabelSide } from "./labelSide";
 import type {
   FitBoundsOptions,
   LatLngBoundsExpression,
@@ -90,9 +91,10 @@ const pinIcon = (
   outcome?: Outcome,
   extraClass = "",
   warn?: string,
+  side: LabelSide = "right",
 ) =>
   divIcon({
-    className: `trip-pin pin-${kind} status-${status}${extraClass}${warn ? " has-warn" : ""}`,
+    className: `trip-pin pin-${kind} status-${status}${extraClass}${warn ? " has-warn" : ""} label-${side}`,
     html:
       `<span class="pin-label">${label}` +
       (warn ? `<span class="pin-warn"> · ${warn}</span>` : "") +
@@ -116,11 +118,13 @@ function BaselinePin({
   outcome,
   at,
   who,
+  side,
 }: {
   s: Station;
   outcome: Outcome;
   at?: "Start" | "Destination";
   who: Against;
+  side: LabelSide;
 }) {
   const icon = useMemo(() => {
     const name = who === "recommended" ? "recommended route's" : "counts-only app's";
@@ -131,8 +135,10 @@ function BaselinePin({
       OUTCOME_STATUS[outcome.status],
       outcome,
       " b1-pin",
+      undefined,
+      side,
     );
-  }, [s.id, outcome, at, who]);
+  }, [s.id, outcome, at, who, side]);
   return (
     <Marker
       position={[s.lat, s.lon]}
@@ -145,9 +151,14 @@ function BaselinePin({
 // Your start / destination: a text tag. On a station the tag sits on that
 // station's own dot, so it keeps showing its availability color; a free map
 // point also gets a small hollow mark.
-const endpointIcon = (kind: "start" | "end", onStation: boolean, note?: string) =>
+const endpointIcon = (
+  kind: "start" | "end",
+  onStation: boolean,
+  note?: string,
+  side: LabelSide = "right",
+) =>
   divIcon({
-    className: `trip-endpoint endpoint-${kind}${onStation ? " on-station" : ""}${note ? " has-note" : ""}`,
+    className: `trip-endpoint endpoint-${kind}${onStation ? " on-station" : ""}${note ? " has-note" : ""} label-${side}`,
     // The note is about a station the route stays away from: only it takes the
     // warning color, the name stays quiet.
     html: `<span class="pin-label endpoint-label">${kind === "start" ? "Start" : "Destination"}${note ? `<span class="endpoint-note"> · ${note}</span>` : ""}</span>`,
@@ -166,17 +177,19 @@ function EndpointMarker({
   p,
   onStation,
   note,
+  side,
 }: {
   kind: "start" | "end";
   p: Point;
   onStation: boolean;
   note?: string;
+  side: LabelSide;
 }) {
   const icon = useMemo(() => {
-    if (note) return endpointIcon(kind, onStation, note);
+    if (note || side !== "right") return endpointIcon(kind, onStation, note, side);
     if (kind === "start") return onStation ? ICONS.startOnStation : ICONS.start;
     return onStation ? ICONS.endOnStation : ICONS.end;
-  }, [kind, onStation, note]);
+  }, [kind, onStation, note, side]);
   return (
     <Marker
       interactive={false}
@@ -196,6 +209,7 @@ function TripPin({
   status,
   outcome,
   warn,
+  side,
   onClick,
 }: {
   kind: "pickup" | "return";
@@ -206,14 +220,15 @@ function TripPin({
   outcome?: Outcome;
   // Only on a route weaker than the recommended one.
   warn?: string;
+  side: LabelSide;
   onClick: () => void;
 }) {
   const label = pinLabel(kind, s, atEnd, waitMinutes);
   // After the check the pin says what really happened; the warning is moot.
   const shownWarn = outcome ? undefined : warn;
   const icon = useMemo(
-    () => pinIcon(kind, label, status, outcome, "", shownWarn),
-    [kind, label, status, outcome, shownWarn],
+    () => pinIcon(kind, label, status, outcome, "", shownWarn, side),
+    [kind, label, status, outcome, shownWarn, side],
   );
   return (
     <Marker
@@ -376,6 +391,18 @@ export default function RideMap(props: Props) {
     return s ? [{ o, s }] : [];
   });
   const b1At = (p: Point) => b1Shown.some(({ s }) => samePlace(s, p));
+  // Each tag sits on the side its own route legs leave free.
+  const legEnds = (p: Point): Point[] => {
+    if (!route) return [];
+    const from = route.pickup ?? a;
+    const ends: (Point | undefined)[] = [];
+    if (route.pickup && samePlace(p, route.pickup)) ends.push(a, route.dropoff);
+    if (samePlace(p, route.dropoff)) ends.push(from, b);
+    if (a && samePlace(p, a)) ends.push(route.pickup ?? route.dropoff);
+    if (b && samePlace(p, b)) ends.push(route.dropoff);
+    return ends.filter((q): q is Point => !!q);
+  };
+  const sideAt = (p: Point) => labelSide(p, legEnds(p));
   // With a plan on screen, color each station for the end of the trip it can
   // serve, at the time the rider would get there: bikes within walking reach of
   // the start, open docks within reach of the destination. The rest are greyed.
@@ -482,6 +509,7 @@ export default function RideMap(props: Props) {
           p={a}
           onStation={isStation(a)}
           note={props.notes?.start}
+          side={sideAt(a)}
         />
       )}
       {b && !endAtReturn && !b1At(b) && (
@@ -490,6 +518,7 @@ export default function RideMap(props: Props) {
           p={b}
           onStation={isStation(b)}
           note={props.notes?.end}
+          side={sideAt(b)}
         />
       )}
       {pickupStation && (
@@ -506,6 +535,7 @@ export default function RideMap(props: Props) {
           )}
           outcome={props.outcomes?.ours.find((o) => o.phase === "pickup")}
           warn={props.warnings?.pickup}
+          side={sideAt(pickupStation)}
           onClick={click(pickupStation)}
         />
       )}
@@ -522,6 +552,7 @@ export default function RideMap(props: Props) {
           )}
           outcome={props.outcomes?.ours.find((o) => o.phase === "return")}
           warn={props.warnings?.return}
+          side={sideAt(returnStation)}
           onClick={click(returnStation)}
         />
       )}
@@ -531,6 +562,7 @@ export default function RideMap(props: Props) {
           s={s}
           outcome={o}
           who={props.outcomes?.against ?? "b1"}
+          side={sideAt(s)}
           at={b && samePlace(s, b) ? "Destination" : a && samePlace(s, a) ? "Start" : undefined}
         />
       ))}
