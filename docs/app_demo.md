@@ -48,7 +48,40 @@ npm.cmd run dev
 
 `--no-access-log` is intentional: the application's JSON logs exclude raw inputs and exact coordinates. Keep this flag if changing the launch command.
 
-## Start on macOS / Linux
+## Deploy Replay demo on Render
+
+The repository-root `render.yaml` creates one Docker web service. It builds the
+React frontend and serves it alongside `/api/*` through `backend.web:app` on
+Render's `PORT`. The existing local launchers and Docker Compose remain available.
+
+1. Connect this GitHub repository to Render, then choose **New > Blueprint** and
+   select the `main` branch and root `render.yaml`.
+2. Review the service name (`bikeflow-demo`) and **Free** instance type, then deploy.
+3. Wait for `/api/health` to respond with `status: ready` and
+   `replay_data_ready: true`. Open the service's assigned HTTPS URL.
+4. Verify all four stories, the current-count comparison and historical reveal.
+
+The default uses the bundled Replay data and disables outbound Live polling
+(`BIKEFLOW_LIVE=0`). No database, API key or external dataset is required. The four
+stories use B3/LightGBM and work without the optional PPO runtime. To enable PPO,
+set the Docker build argument `INSTALL_PPO=true` via Render's environment variables
+and rebuild; check memory requirements before choosing a compute plan. PPO is
+explicitly downgraded when its runtime is absent, just as in the local light setup.
+
+Render Free services spin down after inactivity; open the app before the live
+presentation and keep the local demo and recorded backup ready. The deployment
+does not require a persistent disk: the verified bundle cache is recreated on
+startup.
+
+Local production check (Docker):
+
+```powershell
+docker build -f deploy/render/Dockerfile -t bikeflow-render:demo .
+docker run --rm -p 127.0.0.1:10000:10000 bikeflow-render:demo
+# Open http://127.0.0.1:10000 and /api/health
+```
+
+## Start on macOS / Linux (local)
 
 From the repository root (Python 3.12+ and Node 22+ on PATH):
 
