@@ -135,13 +135,16 @@ export default function DockInsight({
             >
               <i style={{ height: `${height}px` }} />
               <b>{p === null ? "—" : pct(p)}</b>
-              <small>{hh === h ? "arrival" : barTime(hh)}</small>
+              <small>{barTime(hh)}</small>
             </span>
           );
         })}
       </div>
       <small className="dock-trend-caption">
-        Chance of an open dock at {dest.name}
+        {/* The planner reads the first forecast step at or after arrival, so
+            the boxed bar can be the one after the arrival clock time. */}
+        Chance of an open dock at {dest.name}. Boxed: the first forecast after
+        you arrive.
       </small>
       {onCompare && !b1 && (
         <button

@@ -2557,7 +2557,9 @@ nav a:hover,
   color: var(--muted);
 }
 
-/* Why the route skips your station, right under the route switcher. */
+/* Right under the route switcher. A station the route avoids is a calm reason
+   in the card's own colors; only a route weaker than the recommended one gets
+   the warning color. */
 .route-reason {
   display: flex;
   gap: 7px;
@@ -2565,18 +2567,40 @@ nav a:hover,
   margin: 0 0 14px;
   font-size: 12.5px;
   line-height: 1.45;
-  color: #6b4a2a;
+  color: #4f6153;
 }
-.route-choices + .route-reason {
+.route-choices + .route-reason,
+.route-reason + .route-reason {
   margin-top: -8px;
 }
 .route-reason svg {
   flex-shrink: 0;
   margin-top: 2px;
-  color: var(--orange);
+  color: var(--green);
 }
 .route-reason strong {
   font-weight: 600;
+}
+.route-reason.warn {
+  color: #6b4a2a;
+}
+.route-reason.warn svg {
+  color: var(--orange);
+}
+/* The weaker route's chip keeps its name; a small mark says it is riskier. */
+.route-choice .choice-warn {
+  display: inline;
+  margin: -2px 4px 0 0;
+  vertical-align: middle;
+  color: var(--orange);
+}
+/* On the map: the risk text in the warning color, the name left alone. */
+.trip-endpoint .endpoint-note,
+.trip-pin .pin-warn {
+  color: #9a5a1c;
+}
+.trip-pin.has-warn .pin-label {
+  border-color: #e3c29f;
 }
 
 /* The check: a verdict first, then the stop that decided it. */
@@ -2619,4 +2643,12 @@ nav a:hover,
 .verdict.unknown {
   background: #f0f0ee;
   color: #666;
+}
+/* The other route, as a plain fact under the verdict: neutral ink, so the box
+   keeps one color and one answer. */
+.verdict p.verdict-compare {
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(0, 0, 0, 0.08);
+  color: #4d544f;
 }

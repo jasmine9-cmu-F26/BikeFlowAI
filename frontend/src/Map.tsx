@@ -14,7 +14,7 @@ import type {
   Map as LeafletMap,
 } from "leaflet";
 import type { Endpoint, Route, Station, Point } from "./api";
-import { outcomeNote, type Outcome } from "./reveal";
+import { outcomeNote, type Against, type Outcome } from "./reveal";
 export type MapLayer = "bike" | "dock";
 import { RISK_HORIZON, RISK_THRESHOLD } from "./risk";
 import BaseMap from "./BaseMap";
@@ -89,11 +89,13 @@ const pinIcon = (
   status: keyof typeof COLORS,
   outcome?: Outcome,
   extraClass = "",
+  warn?: string,
 ) =>
   divIcon({
-    className: `trip-pin pin-${kind} status-${status}${extraClass}`,
+    className: `trip-pin pin-${kind} status-${status}${extraClass}${warn ? " has-warn" : ""}`,
     html:
       `<span class="pin-label">${label}` +
+      (warn ? `<span class="pin-warn"> · ${warn}</span>` : "") +
       (outcome
         ? `<small class="pin-outcome outcome-${outcome.status}">${outcomeNote(outcome)}</small>`
         : "") +
@@ -101,8 +103,9 @@ const pinIcon = (
     iconSize: [14, 14],
     iconAnchor: [7, 7],
   });
-// After a reveal: where the current-count baseline would have gone instead,
-// colored by what was really there.
+// After a reveal: where the route it is compared with would have gone instead
+// (the counts-only app, or the recommended route when the rider picked
+// another), colored by what was really there.
 const OUTCOME_STATUS = {
   available: "ok",
   unavailable: "empty",
@@ -112,23 +115,24 @@ function BaselinePin({
   s,
   outcome,
   at,
+  who,
 }: {
   s: Station;
   outcome: Outcome;
   at?: "Start" | "Destination";
+  who: Against;
 }) {
-  const icon = useMemo(
-    () =>
-      pinIcon(
-        outcome.phase,
-        `${at ? `${at} · counts` : "Counts"}-only app's ` +
-          (outcome.phase === "pickup" ? "bike" : "dock"),
-        OUTCOME_STATUS[outcome.status],
-        outcome,
-        " b1-pin",
-      ),
-    [s.id, outcome, at],
-  );
+  const icon = useMemo(() => {
+    const name = who === "recommended" ? "recommended route's" : "counts-only app's";
+    const label = at ? `${at} · ${name}` : name[0].toUpperCase() + name.slice(1);
+    return pinIcon(
+      outcome.phase,
+      `${label} ${outcome.phase === "pickup" ? "bike" : "dock"}`,
+      OUTCOME_STATUS[outcome.status],
+      outcome,
+      " b1-pin",
+    );
+  }, [s.id, outcome, at, who]);
   return (
     <Marker
       position={[s.lat, s.lon]}
@@ -144,7 +148,9 @@ function BaselinePin({
 const endpointIcon = (kind: "start" | "end", onStation: boolean, note?: string) =>
   divIcon({
     className: `trip-endpoint endpoint-${kind}${onStation ? " on-station" : ""}${note ? " has-note" : ""}`,
-    html: `<span class="pin-label endpoint-label">${kind === "start" ? "Start" : "Destination"}${note ? ` · ${note}` : ""}</span>`,
+    // The note is about a station the route stays away from: only it takes the
+    // warning color, the name stays quiet.
+    html: `<span class="pin-label endpoint-label">${kind === "start" ? "Start" : "Destination"}${note ? `<span class="endpoint-note"> · ${note}</span>` : ""}</span>`,
     iconSize: [14, 14],
     iconAnchor: [7, 7],
   });
@@ -189,6 +195,7 @@ function TripPin({
   waitMinutes,
   status,
   outcome,
+  warn,
   onClick,
 }: {
   kind: "pickup" | "return";
@@ -197,12 +204,16 @@ function TripPin({
   waitMinutes?: number;
   status: keyof typeof COLORS;
   outcome?: Outcome;
+  // Only on a route weaker than the recommended one.
+  warn?: string;
   onClick: () => void;
 }) {
   const label = pinLabel(kind, s, atEnd, waitMinutes);
+  // After the check the pin says what really happened; the warning is moot.
+  const shownWarn = outcome ? undefined : warn;
   const icon = useMemo(
-    () => pinIcon(kind, label, status, outcome),
-    [kind, label, status, outcome],
+    () => pinIcon(kind, label, status, outcome, "", shownWarn),
+    [kind, label, status, outcome, shownWarn],
   );
   return (
     <Marker
@@ -279,9 +290,12 @@ type Props = {
   onBackground?: () => void;
   // Revealed outcomes of the shown route, and of the B1 baseline's stops where
   // it chose differently.
-  outcomes?: { ours: Outcome[]; b1: Outcome[] };
+  // `against` names that other route; the counts-only app unless given.
+  outcomes?: { ours: Outcome[]; b1: Outcome[]; against?: Against };
   // Why a station the rider named was skipped, shown on its endpoint tag.
   notes?: { start?: string; end?: string };
+  // Set only when the route on screen is weaker than the recommended one.
+  warnings?: { pickup?: string; return?: string };
   // Width in px of a panel floating over the map's left edge; fits keep clear of it.
   inset?: number;
 };
@@ -491,6 +505,7 @@ export default function RideMap(props: Props) {
             route?.pickup?.horizon_minutes,
           )}
           outcome={props.outcomes?.ours.find((o) => o.phase === "pickup")}
+          warn={props.warnings?.pickup}
           onClick={click(pickupStation)}
         />
       )}
@@ -506,6 +521,7 @@ export default function RideMap(props: Props) {
             route?.dropoff.horizon_minutes,
           )}
           outcome={props.outcomes?.ours.find((o) => o.phase === "return")}
+          warn={props.warnings?.return}
           onClick={click(returnStation)}
         />
       )}
@@ -514,6 +530,7 @@ export default function RideMap(props: Props) {
           key={o.phase + s.id}
           s={s}
           outcome={o}
+          who={props.outcomes?.against ?? "b1"}
           at={b && samePlace(s, b) ? "Destination" : a && samePlace(s, a) ? "Start" : undefined}
         />
       ))}

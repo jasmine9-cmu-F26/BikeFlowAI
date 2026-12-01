@@ -27,9 +27,13 @@ function horizon(
   );
 }
 
+const EMPTY_SOON = "chance it's empty when you get there.";
+const FULL_SOON = "chance it's full when you arrive.";
+
 /**
- * One reason per end the route moved away from: the station nearest your start
- * (for the bike) and your destination (for the dock). Nothing when the route
+ * One calm line per end the route moved away from: the station nearest your
+ * start (for the bike) and your destination (for the dock). Avoiding it is the
+ * good news, so it reads as a reason, not a warning. Nothing when the route
  * uses them, or when the station looked fine (under 1% risk).
  */
 export function routeReasons(
@@ -41,7 +45,10 @@ export function routeReasons(
   const reasons: Reason[] = [];
   if (route.pickup && origin && route.pickup.id !== origin.id) {
     if (origin.bikes === 0)
-      reasons.push({ title: `No bikes at ${origin.name} now.` });
+      reasons.push({
+        title: `Avoids ${origin.name}.`,
+        detail: "No bikes there now.",
+      });
     else {
       const h = horizon(
         plan,
@@ -52,14 +59,17 @@ export function routeReasons(
       const p = origin.forecast[h]?.p_bike;
       if (p != null && failChance(p) !== "under 1%")
         reasons.push({
-          title: `${origin.name} may run out.`,
-          detail: `${failChance(p)} chance it's empty when you get there.`,
+          title: `Avoids ${origin.name}.`,
+          detail: `${failChance(p)} ${EMPTY_SOON}`,
         });
     }
   }
   if (destination && route.dropoff.id !== destination.id) {
     if (destination.docks === 0)
-      reasons.push({ title: `${destination.name} is full now.` });
+      reasons.push({
+        title: `Avoids ${destination.name}.`,
+        detail: "It's full now.",
+      });
     else {
       const h = horizon(
         plan,
@@ -70,10 +80,71 @@ export function routeReasons(
       const p = destination.forecast[h]?.p_dock;
       if (p != null && failChance(p) !== "under 1%")
         reasons.push({
-          title: `${destination.name} may fill up.`,
-          detail: `${failChance(p)} chance it's full when you arrive.`,
+          title: `Avoids ${destination.name}.`,
+          detail: `${failChance(p)} ${FULL_SOON}`,
         });
     }
   }
   return reasons;
+}
+
+// Below this a stop is worth a warning: a 1 in 10 chance of a wasted trip.
+// It is where the timeline stops saying "very likely".
+const WARN_BELOW = 0.9;
+
+export type StopWarning = Reason & {
+  end: "pickup" | "return";
+  // A few words for the route switcher and the map pin.
+  short: string;
+};
+
+/**
+ * Warnings for a route that is weaker than the recommended one: a stop it does
+ * not share with that route, empty or full now, or at least 10% likely to let
+ * you down and riskier than the recommended stop. The recommended route itself
+ * never gets one.
+ */
+export function stopWarnings(
+  route: Route,
+  primary: Route | null,
+): StopWarning[] {
+  const warnings: StopWarning[] = [];
+  const { pickup, dropoff } = route;
+  if (pickup && pickup.id !== primary?.pickup?.id) {
+    if (pickup.bikes === 0)
+      warnings.push({
+        end: "pickup",
+        short: "no bikes now",
+        title: `No bikes at ${pickup.name} now.`,
+      });
+    else if (
+      pickup.probability < WARN_BELOW &&
+      pickup.probability < (primary?.pickup?.probability ?? 1)
+    )
+      warnings.push({
+        end: "pickup",
+        short: "may run out",
+        title: `${pickup.name} may run out.`,
+        detail: `${failChance(pickup.probability)} ${EMPTY_SOON}`,
+      });
+  }
+  if (dropoff.id !== primary?.dropoff.id) {
+    if (dropoff.docks === 0)
+      warnings.push({
+        end: "return",
+        short: "full now",
+        title: `${dropoff.name} is full now.`,
+      });
+    else if (
+      dropoff.probability < WARN_BELOW &&
+      dropoff.probability < (primary?.dropoff.probability ?? 1)
+    )
+      warnings.push({
+        end: "return",
+        short: "may fill up",
+        title: `${dropoff.name} may fill up.`,
+        detail: `${failChance(dropoff.probability)} ${FULL_SOON}`,
+      });
+  }
+  return warnings;
 }

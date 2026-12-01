@@ -2,6 +2,7 @@
 // when, in plain words; the numbers behind it stay under "Why this route?".
 import type { Route, Station } from "./api";
 import { RISK_THRESHOLD } from "./risk";
+import { failChance, stopWarnings } from "./why";
 
 type End = "bike" | "dock";
 
@@ -44,6 +45,8 @@ export type RouteChoice = {
   index: number | null;
   minutes: number;
   note: string;
+  // A few words when this route is weaker than the recommended one.
+  warn?: string;
 };
 
 /**
@@ -78,11 +81,15 @@ export function routeChoices(
       note:
         risky && walk ? `Best within a ${walk}\u2011min walk` : "Recommended",
     },
-    ...backups.map((r, i) => ({
-      index: i,
-      minutes: Math.round(r.total_minutes),
-      note: note(r),
-    })),
+    ...backups.map((r, i) => {
+      const warn = stopWarnings(r, primary)[0]?.short;
+      return {
+        index: i,
+        minutes: Math.round(r.total_minutes),
+        note: note(r),
+        ...(warn && { warn }),
+      };
+    }),
   ];
 }
 
@@ -170,9 +177,10 @@ export function skipNote(
 ) {
   if (!s || s.id === chosenId) return null;
   const f = s.forecast?.[horizon];
-  // Same bands as chance(): below one in two is "likely", up to the risk line "might".
+  // Named whenever the route card gives it as the reason (1% risk or more);
+  // below one in two it is "likely", above that "might".
   const word = (p: number | null | undefined, likely: string, might: string) =>
-    p == null || p >= RISK_THRESHOLD
+    p == null || failChance(p) === "under 1%"
       ? null
       : `${p < 0.5 ? likely : might} by ${at}`;
   if (end === "start")

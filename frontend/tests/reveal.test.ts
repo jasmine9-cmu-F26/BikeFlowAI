@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { Route } from "../src/api";
 import {
   b1Outcomes,
+  checkResult,
+  compareNote,
   outcomeNote,
   revealAttempts,
   verdict,
@@ -86,7 +88,6 @@ describe("revealing what happened", () => {
           out("b", "return", "available", 14),
         ],
         name,
-        "plan",
       ),
     ).toEqual({
       tone: "worked",
@@ -100,7 +101,6 @@ describe("revealing what happened", () => {
           out("b", "return", "available", 14),
         ],
         name,
-        "plan",
         "a",
       ).detail,
     ).toBe("a St had 6 bikes when you'd get there.");
@@ -114,27 +114,11 @@ describe("revealing what happened", () => {
           out("b", "return", "available", 22),
         ],
         name,
-        "plan",
       ),
     ).toEqual({
       tone: "failed",
       title: "This plan would have failed",
       detail: "No bike at a St when you'd get there.",
-    });
-    expect(verdict([out("c", "return", "unavailable", 0)], name, "b1")).toEqual(
-      {
-        tone: "failed",
-        title: "A counts-only app would have failed",
-        detail: "It returns at c St, which was full by then.",
-      },
-    );
-    expect(
-      verdict([out("c", "pickup", "unavailable", 0)], name, "b1").detail,
-    ).toBe("It picks up at c St, which had no bike by then.");
-    expect(verdict([out("c", "return", "available", 3)], name, "b1")).toEqual({
-      tone: "worked",
-      title: "A counts-only app would have worked too",
-      detail: "It returns at c St, which had 3 open docks.",
     });
   });
 
@@ -146,13 +130,27 @@ describe("revealing what happened", () => {
           out("b", "return", "unobservable", null),
         ],
         name,
-        "plan",
       ),
     ).toEqual({
       tone: "unknown",
       title: "Not recorded",
       detail: "No 2021 record for b St at that time.",
     });
+  });
+
+  it("states the other route's result as one plain fact, with no verdict of its own", () => {
+    expect(
+      compareNote([out("c", "return", "unavailable", 0)], name, "b1"),
+    ).toBe("A counts-only app returns at c St, which was full by then.");
+    expect(
+      compareNote([out("c", "pickup", "unavailable", 0)], name, "b1"),
+    ).toBe("A counts-only app picks up at c St, which had no bike by then.");
+    expect(
+      compareNote([out("c", "return", "available", 3)], name, "recommended"),
+    ).toBe("The recommended route returns at c St, which had 3 open docks.");
+    expect(
+      compareNote([out("c", "return", "unobservable", null)], name, "b1"),
+    ).toBe("A counts-only app returns at c St, with no 2021 record for that time.");
   });
 
   it("judges the counts-only app on all of its stops, shared ones included", () => {
@@ -165,6 +163,90 @@ describe("revealing what happened", () => {
     ];
     const b1 = b1Outcomes(route("a", "c"), ours, theirs);
     expect(b1.map((o) => o.station_id)).toEqual(["a", "c"]);
-    expect(verdict(b1, name, "b1").tone).toBe("failed");
+    expect(compareNote(b1, name, "b1")).toBe(
+      "A counts-only app picks up at a St, which had no bike by then.",
+    );
+  });
+});
+
+describe("checkResult", () => {
+  const out = (
+    station_id: string,
+    phase: "pickup" | "return",
+    status: Outcome["status"],
+    observed: number | null,
+    horizon_minutes = 10,
+  ): Outcome => ({ station_id, horizon_minutes, phase, observed, status });
+  const name = (id: string) => `${id} St`;
+  const ours = [
+    out("a", "pickup", "available", 5),
+    out("b", "return", "available", 14, 20),
+  ];
+
+  it("gives one verdict for the route on screen, the other app as a note", () => {
+    expect(
+      checkResult(
+        {
+          b1Route: route("a", "m"),
+          compared: true,
+          against: "b1",
+          ours,
+          b1: [out("m", "return", "unavailable", 0, 20)],
+        },
+        name,
+        5,
+      ),
+    ).toEqual({
+      tone: "worked",
+      title: "This plan worked",
+      detail: "b St had 14 open docks when you'd get there.",
+      compare: "A counts-only app returns at m St, which was full by then.",
+    });
+  });
+
+  it("says when the other app picks the same stations or finds no ride", () => {
+    const base = { compared: true, against: "b1" as const, ours, b1: [] };
+    expect(
+      checkResult({ ...base, b1Route: route("a", "b") }, name, 5).compare,
+    ).toBe("A counts-only app picks the same stations.");
+    expect(checkResult({ ...base, b1Route: null }, name, 5).compare).toBe(
+      "A counts-only app finds no ride within a 5-min walk.",
+    );
+  });
+
+  it("compares a picked alternative with the recommended route", () => {
+    const mine = [
+      out("a", "pickup", "available", 5),
+      out("m", "return", "unavailable", 0, 20),
+    ];
+    expect(
+      checkResult(
+        {
+          b1Route: route("a", "b"),
+          compared: true,
+          against: "recommended",
+          ours: mine,
+          b1: [out("b", "return", "available", 14, 20)],
+        },
+        name,
+        5,
+      ),
+    ).toEqual({
+      tone: "failed",
+      title: "This plan would have failed",
+      detail: "m St was full when you'd get there.",
+      compare:
+        "The recommended route returns at b St, which had 14 open docks.",
+    });
+  });
+
+  it("adds no note when there is nothing to compare", () => {
+    expect(
+      checkResult(
+        { b1Route: null, compared: false, against: "b1", ours, b1: [] },
+        name,
+        5,
+      ).compare,
+    ).toBeUndefined();
   });
 });

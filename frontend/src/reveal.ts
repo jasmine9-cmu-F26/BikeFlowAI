@@ -76,36 +76,26 @@ export type Verdict = {
 };
 
 /**
- * One line on whether a trip worked, then the stop that decided it: the first
- * stop that failed, else one with no record, else `focus` (the stop that
- * differs between the two apps) or the return.
+ * One line on whether the trip on screen worked, then the stop that decided
+ * it: the first stop that failed, else one with no record, else `focus` (the
+ * stop that differs from the other route) or the return.
  */
 export function verdict(
   outcomes: Outcome[],
   name: (id: string) => string,
-  who: "plan" | "b1",
   focus?: string,
 ): Verdict {
   const failed = outcomes.find((o) => o.status === "unavailable");
   const unknown = outcomes.find(missing);
-  const app = "A counts-only app";
-  const does = (o: Outcome) =>
-    `It ${o.phase === "pickup" ? "picks up" : "returns"} at ${name(o.station_id)}`;
   if (failed) {
     const n = name(failed.station_id);
-    const pickup = failed.phase === "pickup";
     return {
       tone: "failed",
-      title:
-        who === "plan"
-          ? "This plan would have failed"
-          : `${app} would have failed`,
+      title: "This plan would have failed",
       detail:
-        who === "plan"
-          ? pickup
-            ? `No bike at ${n} when you'd get there.`
-            : `${n} was full when you'd get there.`
-          : `${does(failed)}, which ${pickup ? "had no bike" : "was full"} by then.`,
+        failed.phase === "pickup"
+          ? `No bike at ${n} when you'd get there.`
+          : `${n} was full when you'd get there.`,
     };
   }
   if (unknown || !outcomes.length)
@@ -119,15 +109,84 @@ export function verdict(
   const o =
     outcomes.find((x) => x.station_id === focus) ??
     outcomes[outcomes.length - 1];
-  return who === "plan"
-    ? {
-        tone: "worked",
-        title: "This plan worked",
-        detail: `${name(o.station_id)} had ${had(o)} when you'd get there.`,
-      }
-    : {
-        tone: "worked",
-        title: `${app} would have worked too`,
-        detail: `${does(o)}, which had ${had(o)}.`,
-      };
+  return {
+    tone: "worked",
+    title: "This plan worked",
+    detail: `${name(o.station_id)} had ${had(o)} when you'd get there.`,
+  };
+}
+
+export type Against = "b1" | "recommended";
+const OTHER: Record<Against, string> = {
+  b1: "A counts-only app",
+  recommended: "The recommended route",
+};
+
+/**
+ * The other route as one plain fact: where it goes and what was there. It gets
+ * no verdict or color of its own, so the answer keeps a single headline.
+ */
+export function compareNote(
+  outcomes: Outcome[],
+  name: (id: string) => string,
+  who: Against,
+  focus?: string,
+) {
+  const o =
+    outcomes.find((x) => x.status === "unavailable") ??
+    outcomes.find(missing) ??
+    outcomes.find((x) => x.station_id === focus) ??
+    outcomes[outcomes.length - 1];
+  if (!o) return "";
+  const pickup = o.phase === "pickup";
+  const at = `${OTHER[who]} ${pickup ? "picks up" : "returns"} at ${name(o.station_id)}`;
+  if (missing(o)) return `${at}, with no 2021 record for that time.`;
+  if (o.status === "unavailable")
+    return `${at}, which ${pickup ? "had no bike" : "was full"} by then.`;
+  return `${at}, which had ${had(o)}.`;
+}
+
+export type Check = Verdict & { compare?: string };
+
+/**
+ * The answer to "Did it work?": a verdict on the route on screen, plus a note
+ * on the route it is compared with (the counts-only app, or the recommended
+ * route when the rider picked another one).
+ */
+export function checkResult(
+  r: {
+    b1Route: Route | null;
+    compared: boolean;
+    against: Against;
+    ours: Outcome[];
+    b1: Outcome[];
+  },
+  name: (id: string) => string,
+  walk: number,
+): Check {
+  const theirIds = r.b1Route
+    ? [r.b1Route.pickup?.id, r.b1Route.dropoff.id]
+    : [];
+  const focus = r.ours.find(
+    (o) => !theirIds.includes(o.station_id),
+  )?.station_id;
+  const mine = verdict(r.ours, name, focus);
+  if (!r.compared) return mine;
+  const who = OTHER[r.against];
+  if (!r.b1Route)
+    return {
+      ...mine,
+      compare: `${who} finds no ride within a ${walk}-min walk.`,
+    };
+  if (!r.b1.length)
+    return { ...mine, compare: `${who} picks the same stations.` };
+  return {
+    ...mine,
+    compare: compareNote(
+      b1Outcomes(r.b1Route, r.ours, r.b1),
+      name,
+      r.against,
+      r.b1[0]?.station_id,
+    ),
+  };
 }

@@ -20,7 +20,7 @@ export function replanChange(
   if (phase === "pickup")
     rows.push(
       route.pickup
-        ? `Pick up at ${route.pickup.name} instead, a ${Math.round(route.pickup.walk_minutes)} min walk`
+        ? `Pick up at ${route.pickup.name} instead, a ${Math.round(route.pickup.walk_minutes)}\u2011min walk`
         : "Keep going without a bike",
     );
   if (route.dropoff.id !== previous.dropoff.id) {
@@ -29,7 +29,7 @@ export function replanChange(
     rows.push(
       phase === "pickup"
         ? `Return at ${route.dropoff.name} instead`
-        : `Return at ${route.dropoff.name} instead, ${walk === 0 ? "right at your destination" : `a ${walk} min walk to your destination`}`,
+        : `Return at ${route.dropoff.name} instead, ${walk === 0 ? "right at your destination" : `a ${walk}\u2011min walk to your destination`}`,
     );
   }
   return { headline, rows };

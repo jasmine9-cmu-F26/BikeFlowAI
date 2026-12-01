@@ -12,6 +12,7 @@ import {
   Info,
   LocateFixed,
   RefreshCw,
+  Route as RouteIcon,
   Settings2,
   TriangleAlert,
   X,
@@ -34,13 +35,12 @@ import RouteChoices from "./RouteChoices";
 import { errorText, noPlanText, warningText } from "./messages";
 import { debounced } from "./autoReplan";
 import {
-  b1Outcomes,
+  checkResult,
   revealAttempts,
-  verdict,
+  type Against,
   type Outcome,
-  type Verdict,
 } from "./reveal";
-import { routeReasons } from "./why";
+import { routeReasons, stopWarnings } from "./why";
 import { replanChange } from "./replanChange";
 import {
   arrivalTime,
@@ -279,6 +279,8 @@ export default function App() {
     route: Route;
     b1Route: Route | null;
     compared: boolean;
+    // What the route was checked against; `b1Route`/`b1` hold that route.
+    against: Against;
     ours: Outcome[];
     b1: Outcome[];
     warning: string;
@@ -421,45 +423,9 @@ export default function App() {
   }
   const stationName = (id: string) =>
     stations.find((s) => s.id === id)?.name ?? id;
-  // The check's answer: did our plan work, and would a counts-only app have?
-  function revealVerdicts(): Verdict[] {
-    if (!revealed) return [];
-    const { b1Route, ours, b1 } = revealed;
-    const theirIds = b1Route ? [b1Route.pickup?.id, b1Route.dropoff.id] : [];
-    const focus = ours.find(
-      (o) => !theirIds.includes(o.station_id),
-    )?.station_id;
-    const mine = verdict(ours, stationName, "plan", focus);
-    if (!revealed.compared) return [mine];
-    if (!b1Route)
-      return [
-        mine,
-        {
-          tone: "failed",
-          title: "A counts-only app finds no ride",
-          detail: `Nothing within a ${walk}-min walk.`,
-        },
-      ];
-    if (!b1.length)
-      return [
-        mine,
-        {
-          tone: mine.tone,
-          title: "A counts-only app picks the same stations",
-          detail: "",
-        },
-      ];
-    return [
-      mine,
-      verdict(
-        b1Outcomes(b1Route, ours, b1),
-        stationName,
-        "b1",
-        b1[0]?.station_id,
-      ),
-    ];
-  }
   const stations = snap?.stations.length ? snap.stations : registry;
+  // The check's answer: one verdict on the route on screen, the other as a note.
+  const check = revealed ? checkResult(revealed, stationName, walk) : null;
   const body = (): Request => {
     const now = mode === "live" ? new Date() : new Date(historical(when));
     return {
@@ -571,15 +537,22 @@ export default function App() {
     setRevealing(true);
     try {
       setError("");
+      // A picked alternative is checked against the recommended route: that is
+      // the choice the rider just made. Otherwise against the counts-only app.
+      const against: Against = route === plan.primary ? "b1" : "recommended";
       let b1Plan = baseline;
-      if (!b1Plan && plan.requested_method !== "B1") {
+      if (against === "b1" && !b1Plan && plan.requested_method !== "B1") {
         b1Plan = await api<Plan>("/plan", { ...body(), method: "B1" });
         setBaseline(b1Plan);
       }
       const b1Route =
-        plan.requested_method === "B1" ? null : (b1Plan?.primary ?? null);
+        against === "recommended"
+          ? plan.primary
+          : plan.requested_method === "B1"
+            ? null
+            : (b1Plan?.primary ?? null);
       const batches = revealAttempts(route, b1Route);
-      const check = (attempts: typeof batches.ours) =>
+      const fetchOutcomes = (attempts: typeof batches.ours) =>
         attempts.length
           ? api<{ outcomes: Outcome[]; warning: string }>("/replay/reveal", {
               historical_timestamp: plan.decision_time,
@@ -587,13 +560,14 @@ export default function App() {
             })
           : Promise.resolve({ outcomes: [], warning: "" });
       const [ours, b1] = await Promise.all([
-        check(batches.ours),
-        check(batches.b1),
+        fetchOutcomes(batches.ours),
+        fetchOutcomes(batches.b1),
       ]);
       setRevealed({
         route,
         b1Route,
-        compared: plan.requested_method !== "B1",
+        compared: against === "recommended" || plan.requested_method !== "B1",
+        against,
         warning: ours.warning,
         ours: ours.outcomes,
         b1: b1.outcomes,
@@ -672,7 +646,7 @@ export default function App() {
               originStation,
               mapRoute.pickup.id,
               startStop.horizon_minutes,
-              clock(startStop.effective_prediction_time),
+              clock(startStop.estimated_arrival_time),
             )) ||
           undefined,
         end:
@@ -682,7 +656,7 @@ export default function App() {
               destStation,
               mapRoute.dropoff.id,
               endStop.horizon_minutes,
-              clock(endStop.effective_prediction_time),
+              clock(endStop.estimated_arrival_time),
             )) ||
           undefined,
       }
@@ -851,6 +825,16 @@ export default function App() {
               revealed && revealed.route === mapRoute ? revealed : undefined
             }
             notes={notes}
+            warnings={
+              mapRoute && plan
+                ? Object.fromEntries(
+                    stopWarnings(mapRoute, plan.primary).map((w) => [
+                      w.end,
+                      w.short,
+                    ]),
+                  )
+                : undefined
+            }
             inset={wide ? 404 : 0}
           />
           <div className="map-top">
@@ -1084,7 +1068,18 @@ export default function App() {
                       );
                     }}
                   />
-                  {/* After a reported failure, the replan notice says why instead. */}
+                  {/* After a reported failure, the replan notice says why instead.
+                      A warning only on a route weaker than the recommended one;
+                      a station the route avoids is a calm reason, not a warning. */}
+                  {!failed.length &&
+                    stopWarnings(shownRoute, plan.primary).map((w) => (
+                      <p key={w.title} className="route-reason warn">
+                        <TriangleAlert size={13} />
+                        <span>
+                          <strong>{w.title}</strong> {w.detail}
+                        </span>
+                      </p>
+                    ))}
                   {!failed.length &&
                     routeReasons(
                       shownRoute,
@@ -1096,7 +1091,7 @@ export default function App() {
                       ),
                     ).map((r) => (
                       <p key={r.title} className="route-reason">
-                        <TriangleAlert size={13} />
+                        <RouteIcon size={13} />
                         <span>
                           <strong>{r.title}</strong> {r.detail}
                         </span>
@@ -1127,23 +1122,24 @@ export default function App() {
                       </small>
                     </div>
                   )}
-                  {revealed && (
+                  {check && (
                     <div className="what-happened" role="status">
-                      {revealVerdicts().map((v) => (
-                        <div key={v.title} className={`verdict ${v.tone}`}>
-                          {v.tone === "worked" ? (
-                            <CircleCheck size={16} />
-                          ) : v.tone === "failed" ? (
-                            <CircleX size={16} />
-                          ) : (
-                            <CircleHelp size={16} />
+                      <div className={`verdict ${check.tone}`}>
+                        {check.tone === "worked" ? (
+                          <CircleCheck size={16} />
+                        ) : check.tone === "failed" ? (
+                          <CircleX size={16} />
+                        ) : (
+                          <CircleHelp size={16} />
+                        )}
+                        <div>
+                          <strong>{check.title}</strong>
+                          {check.detail && <p>{check.detail}</p>}
+                          {check.compare && (
+                            <p className="verdict-compare">{check.compare}</p>
                           )}
-                          <div>
-                            <strong>{v.title}</strong>
-                            {v.detail && <p>{v.detail}</p>}
-                          </div>
                         </div>
-                      ))}
+                      </div>
                     </div>
                   )}
                   <details className="fold">
