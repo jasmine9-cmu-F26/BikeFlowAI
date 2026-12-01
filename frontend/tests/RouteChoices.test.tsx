@@ -28,6 +28,27 @@ describe("RouteChoices", () => {
     expect(render(null)).toMatch(/aria-pressed="true"[^>]*title="Recommended"/);
   });
 
+  it("marks a weaker route with a small warning, keeping its name", () => {
+    const html = renderToStaticMarkup(
+      <RouteChoices
+        choices={[
+          { index: null, minutes: 24, note: "Recommended" },
+          {
+            index: 0,
+            minutes: 20,
+            note: "Dock at your destination",
+            warn: "may fill up",
+          },
+        ]}
+        selected={null}
+        onPick={() => {}}
+      />,
+    );
+    expect(html.match(/choice-warn/g)).toHaveLength(1);
+    expect(html).toContain('title="Dock at your destination · may fill up"');
+    expect(html).toContain("Dock at your destination</small>");
+  });
+
   it("renders nothing without a choice to make", () => {
     expect(
       renderToStaticMarkup(

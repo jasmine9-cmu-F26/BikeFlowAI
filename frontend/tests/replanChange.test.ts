@@ -48,14 +48,17 @@ describe("saying what a replan after a failed attempt changed", () => {
       replanChange(route("a", "b"), "pickup", plan(route("c", "b"))),
     ).toEqual({
       headline: "No bike at a",
-      rows: ["Pick up at c instead, a 3 min walk"],
+      rows: ["Pick up at c instead, a 3\u2011min walk"],
     });
   });
 
   it("adds the return when it moved too", () => {
     expect(
       replanChange(route("a", "b"), "pickup", plan(route("c", "d"))).rows,
-    ).toEqual(["Pick up at c instead, a 3 min walk", "Return at d instead"]);
+    ).toEqual([
+      "Pick up at c instead, a 3\u2011min walk",
+      "Return at d instead",
+    ]);
   });
 
   it("only moves the return when the dock was full, since you have the bike", () => {
@@ -63,7 +66,7 @@ describe("saying what a replan after a failed attempt changed", () => {
       replanChange(route("a", "b"), "return", plan(route(null, "d"))),
     ).toEqual({
       headline: "No dock at b",
-      rows: ["Return at d instead, a 2 min walk to your destination"],
+      rows: ["Return at d instead, a 2\u2011min walk to your destination"],
     });
   });
 

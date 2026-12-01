@@ -1,3 +1,4 @@
+import { TriangleAlert } from "lucide-react";
 import type { RouteChoice } from "./tripSheet";
 
 // Switch between the recommended route and the others. It sits above the route
@@ -23,11 +24,21 @@ export default function RouteChoices({
             type="button"
             className={on ? "route-choice on" : "route-choice"}
             aria-pressed={on}
-            title={c.note}
+            title={c.warn ? `${c.note} · ${c.warn}` : c.note}
             onClick={() => onPick(c.index)}
           >
             <strong>{c.minutes} min</strong>
-            <small>{c.note}</small>
+            {/* A weaker route keeps its name; a small mark says it is riskier. */}
+            <small>
+              {c.warn && (
+                <TriangleAlert
+                  className="choice-warn"
+                  size={11}
+                  aria-label={c.warn}
+                />
+              )}
+              {c.note}
+            </small>
           </button>
         );
       })}

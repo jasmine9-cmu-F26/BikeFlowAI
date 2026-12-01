@@ -303,8 +303,33 @@ describe("trip markers", () => {
       />,
     );
     const end = pin("endpoint-end").icon;
-    expect(end.html).toContain("Destination · likely full by 8:16 AM");
+    // The name stays quiet; only the risk is in the warning color.
+    expect(end.html).toContain(
+      'Destination<span class="endpoint-note"> · likely full by 8:16 AM</span>',
+    );
     expect(end.className).toContain("has-note");
+  });
+
+  it("warns on a chosen stop only when the route on screen is the weaker one", () => {
+    reset();
+    renderToStaticMarkup(
+      <RideMap
+        stations={[station, destination, bystander]}
+        route={route}
+        origin={station.id}
+        destination={destination.id}
+        warnings={{ return: "may fill up" }}
+        walkLimit={5}
+        ageLimit={900}
+        selecting={null}
+        onStation={vi.fn()}
+        onPick={vi.fn()}
+      />,
+    );
+    const ret = pin("pin-return").icon;
+    expect(ret.html).toContain('<span class="pin-warn"> · may fill up</span>');
+    expect(ret.className).toContain("has-warn");
+    expect(pin("pin-pickup").icon.className).not.toContain("has-warn");
   });
 
   it("keeps empty / full stations visually distinct from the destination", () => {
@@ -437,12 +462,12 @@ describe("bike / dock risk layer", () => {
         }}
       />,
     );
-    expect(pin("pin-pickup").icon.html).toContain("At arrival: 4 bikes");
+    expect(pin("pin-pickup").icon.html).toContain("Had 4 bikes");
     expect(pin("pin-pickup").icon.html).toContain("outcome-available");
     const b1 = pin("b1-pin");
     expect(b1.position).toEqual([bystander.lat, bystander.lon]);
-    expect(b1.icon.html).toContain("A counts-only app would return here");
-    expect(b1.icon.html).toContain("At arrival: full");
+    expect(b1.icon.html).toContain("Counts-only app's dock");
+    expect(b1.icon.html).toContain("Full by then");
     expect(b1.icon.className).toContain("status-empty");
   });
 
@@ -474,8 +499,39 @@ describe("bike / dock risk layer", () => {
     );
     expect(pin("endpoint-end")).toBeUndefined();
     expect(pin("b1-pin").icon.html).toContain(
-      "Destination · a counts-only app would return here",
+      "Destination · counts-only app's dock",
     );
+  });
+
+  it("names the recommended route's stop when an alternative was checked", () => {
+    reset();
+    renderToStaticMarkup(
+      <RideMap
+        stations={[station, destination, bystander]}
+        route={route}
+        origin={station.id}
+        destination={destination.id}
+        walkLimit={5}
+        ageLimit={900}
+        selecting={null}
+        onStation={vi.fn()}
+        onPick={vi.fn()}
+        outcomes={{
+          against: "recommended",
+          ours: [],
+          b1: [
+            {
+              station_id: bystander.id,
+              horizon_minutes: 10,
+              phase: "return",
+              status: "available",
+              observed: 14,
+            },
+          ],
+        }}
+      />,
+    );
+    expect(pin("b1-pin").icon.html).toContain("Recommended route's dock");
   });
 });
 

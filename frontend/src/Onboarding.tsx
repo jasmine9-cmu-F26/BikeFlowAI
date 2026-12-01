@@ -33,8 +33,8 @@ const STEPS = [
   },
   {
     icon: Eye,
-    title: "Reveal what happened",
-    text: "Check the plan against what the station actually had, and compare with a current-count app.",
+    title: "Check the 2021 records",
+    text: "Stories are real 2021 days. See what the stations actually had, and how a counts-only app would have done.",
   },
 ];
 
@@ -80,10 +80,7 @@ export default function Onboarding({
           <X size={16} />
         </button>
         <span className="eyebrow">HOW BIKEFLOW WORKS</span>
-        <h2 id="onboarding-title">
-          A bike when you get there.
-          <br />A dock when you arrive.
-        </h2>
+        <h2 id="onboarding-title">Know before you go.</h2>
         <p className="onboarding-intro">
           Other apps show how many bikes and docks a station has right now.
           BikeFlow forecasts what will be there when you arrive, and plans

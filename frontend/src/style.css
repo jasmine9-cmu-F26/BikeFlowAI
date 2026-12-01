@@ -472,6 +472,12 @@ h1 > span {
   border: 1px solid #cfd8cd;
   border-radius: 3px;
 }
+/* When a route leg leaves the pin to the right, the tag moves left of it. */
+.trip-pin.label-left .pin-label,
+.trip-endpoint.label-left .pin-label {
+  left: auto;
+  right: 16px;
+}
 .trip-endpoint .endpoint-label {
   font-weight: 500;
   color: #4f6153;
@@ -500,6 +506,13 @@ h1 > span {
   font-weight: 500;
   color: #4f6153;
   border-style: dashed;
+}
+/* One line, so a nearby tag can't hide what was there. */
+.trip-pin.b1-pin .pin-outcome {
+  display: inline;
+}
+.trip-pin.b1-pin .pin-outcome::before {
+  content: " · ";
 }
 /* A free map point gets a small hollow mark; on a station the station's own
    dot is the mark and only the tag is added. */
@@ -2110,7 +2123,7 @@ h1 > span {
   line-height: 1.5;
   color: #7a6f52;
 }
-dl.diagnostics {
+.diagnostics dl {
   display: grid;
   grid-template-columns: 96px 1fr;
   gap: 4px 10px;
@@ -2119,7 +2132,7 @@ dl.diagnostics {
   line-height: 1.5;
   color: #6b7a6f;
 }
-dl.diagnostics dt {
+.diagnostics dt {
   color: var(--muted);
 }
 /* Route switcher above the route: equal cards, the one on screen outlined. */
@@ -2473,11 +2486,9 @@ nav a:hover,
 .secondary-btn {
   margin: 22px 0 4px;
 }
+/* The verdicts carry their own color; no panel around them. */
 .what-happened {
   margin-top: 16px;
-  padding: 12px 14px 14px;
-  border-radius: 10px;
-  background: #f5f7f5;
 }
 .what-happened h3 {
   margin: 0 0 2px;
@@ -2544,4 +2555,106 @@ nav a:hover,
   .session .settings-btn {
     border-left: 0;
   }
+}
+
+/* Technical details: one more fold inside "Why this route?". */
+.fold .diagnostics summary {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* Right under the route switcher. A station the route avoids is a calm reason
+   in the card's own colors; only a route weaker than the recommended one gets
+   the warning color. */
+.route-reason {
+  display: flex;
+  gap: 7px;
+  align-items: flex-start;
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #4f6153;
+}
+.route-choices + .route-reason,
+.route-reason + .route-reason {
+  margin-top: -8px;
+}
+.route-reason svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--green);
+}
+.route-reason strong {
+  font-weight: 600;
+}
+.route-reason.warn {
+  color: #6b4a2a;
+}
+.route-reason.warn svg {
+  color: var(--orange);
+}
+/* The weaker route's chip keeps its name; a small mark says it is riskier. */
+.route-choice .choice-warn {
+  display: inline;
+  margin: -2px 4px 0 0;
+  vertical-align: middle;
+  color: var(--orange);
+}
+/* On the map: the risk text in the warning color, the name left alone. */
+.trip-endpoint .endpoint-note,
+.trip-pin .pin-warn {
+  color: #9a5a1c;
+}
+.trip-pin.has-warn .pin-label {
+  border-color: #e3c29f;
+}
+
+/* The check: a verdict first, then the stop that decided it. */
+.check-answer small {
+  display: block;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.verdict {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #eef3ea;
+  color: #2f5a40;
+}
+.verdict + .verdict {
+  margin-top: 6px;
+}
+.verdict svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+.verdict strong {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.verdict p {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.verdict.failed {
+  background: #f8e6dc;
+  color: #8a3f1f;
+}
+.verdict.unknown {
+  background: #f0f0ee;
+  color: #666;
+}
+/* The other route, as a plain fact under the verdict: neutral ink, so the box
+   keeps one color and one answer. */
+.verdict p.verdict-compare {
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(0, 0, 0, 0.08);
+  color: #4d544f;
 }
