@@ -580,6 +580,75 @@ h1 > span {
   border-radius: 12px;
   box-shadow: 0 8px 40px #18382720;
 }
+.station-popup .station-card {
+  position: static;
+  width: auto;
+  max-width: none;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+.station-popup .leaflet-popup-content {
+  margin: 16px;
+}
+.station-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.station-actions button {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #f4f6f4;
+  color: var(--green);
+  cursor: pointer;
+}
+.trip-options {
+  flex-wrap: wrap;
+}
+.departure-field {
+  margin: 16px 0 12px;
+}
+.departure-field .field-label {
+  margin-bottom: 7px;
+  font-size: 12px;
+}
+.departure-field input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: 42px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: #46574c;
+  font: inherit;
+  font-size: 13px;
+}
+.departure-hint {
+  margin: 8px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.walk-explanation {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.walk-comparison {
+  margin-top: 8px;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.walk-comparison ul {
+  margin: 8px 0;
+  padding-left: 16px;
+}
+
 .station-card-title {
   display: flex;
   align-items: center;

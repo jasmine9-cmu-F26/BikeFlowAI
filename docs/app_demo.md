@@ -68,6 +68,14 @@ On a browser's first visit a short "How BikeFlow works" dialog explains the diff
 
 ## Guided demo stories (Replay)
 
+### Departure time and walking preferences
+
+The demo uses historical Replay. The trip form offers Leave now (the selected replay clock), +10/+20 minutes and Choose replay date & time. Custom inputs select a historical decision/departure time within the available replay window, in Chicago time. Planning continues to use the existing 60-minute forecast boundary from that replay clock. There is no future-trip preview or Live-data shortcut in the departure field.
+
+Recommended retains the existing forecast-aware ranking. Least walking ranks evaluated routes by combined pickup/return walking first, with forecast score as a tiebreaker; it does not promise availability. PPO falls back to the greedy planner for this preference or unsupported walking limits.
+
+The walking limit is per end, with 5/10/15/20-minute choices; results also show combined walking. Sparse, risky or missing forecast plans are checked against successive larger limits, stopping at the first useful improvement. Applying the offered limit requires the rider to select it; no limit is silently relaxed. Walking estimates use straight-line distance at 1.3 m/s, rather than a street-routing service.
+
 In Replay mode, the **Demo story** selector fills in a real tune-split request and plans it immediately:
 
 | Story | Request | What it shows |

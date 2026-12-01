@@ -7,7 +7,7 @@ const METHOD_NAMES: Record<string, string> = {
   B2: "usual patterns",
   B3: "our forecast",
 };
-export const WALK_CHOICES = [5, 10, 15];
+export const WALK_CHOICES = [5, 10, 15, 20];
 const RISKY = 0.8;
 const pct = (p: number) => Math.min(Math.round(p * 100), 99) + "%";
 const weakest = (r: Route) =>
@@ -25,6 +25,7 @@ export function widerIsBetter(current: Plan, wider: Plan) {
   if (current.status !== "ok" || !current.primary) return true;
   return (
     weakest(wider.primary) - weakest(current.primary) >= 0.05 ||
+    wider.primary.total_minutes <= current.primary.total_minutes - 3 ||
     (current.backups.length === 0 && wider.backups.length > 0)
   );
 }
@@ -38,11 +39,12 @@ export function widerReason(current: Plan, wider: Plan) {
   const a = current.status === "ok" ? current.primary : null;
   if (!a) return "possible" as const;
   const b = wider.primary!;
-  // A risky plan that the longer walk turns into a likely one: name what it fixes.
+  // Keep the upstream explanation of which end improves, plus the local time-saving option.
   if (weakest(a) < RISKY && weakest(b) >= RISKY)
     return (a.pickup?.probability ?? 1) <= a.dropoff.probability
       ? ("bike" as const)
       : ("dock" as const);
+  if (b.total_minutes <= a.total_minutes - 3) return "faster" as const;
   return weakest(b) - weakest(a) >= 0.05
     ? ("safer" as const)
     : ("backup" as const);
@@ -82,6 +84,7 @@ const REASON_TEXT = {
   dock: "gets you a dock",
   safer: "is a safer bet",
   backup: "adds a backup option",
+  faster: "saves at least 3 minutes overall",
 };
 
 /**
@@ -126,14 +129,26 @@ export function WalkChoice({
           min
         </span>
       </div>
-      {wider && reason && (
-        <button
-          type="button"
-          className="walk-choice-hint"
-          onClick={() => onChange(wider.walk)}
-        >
-          A {wider.walk}-min walk {REASON_TEXT[reason]}
-        </button>
+      {wider && current && reason && (
+        <div className="walk-comparison">
+          <button
+            type="button"
+            className="walk-choice-hint"
+            onClick={() => onChange(wider.walk)}
+          >
+            Allow {wider.walk} min per end: {REASON_TEXT[reason]}
+          </button>
+          <ul>
+            {widerRows(current, wider.plan).map((row) => (
+              <li key={row}>{row}</li>
+            ))}
+          </ul>
+          <p>
+            {wider.plan.primary?.total_minutes} min trip · pickup walk{" "}
+            {wider.plan.primary?.pickup?.walk_minutes ?? 0} min · return walk{" "}
+            {wider.plan.primary?.dropoff.walk_minutes} min
+          </p>
+        </div>
       )}
     </div>
   );

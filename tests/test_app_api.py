@@ -83,6 +83,14 @@ class AppAPI(unittest.TestCase):
         self.assertEqual(self.post(mode='live').status_code, 422)
         self.assertEqual(self.post().status_code, 200)
 
+    def test_least_walk_preference_changes_route_ranking(self):
+        balanced = self.post().json()['primary']
+        shorter = self.post(preference='least_walk').json()['primary']
+        total = lambda route: route['pickup']['walk_minutes'] + route['dropoff']['walk_minutes']
+        self.assertLess(total(shorter), total(balanced))
+        self.assertEqual(shorter['pickup']['id'], BASE['origin'])
+
+
     def test_failure_replans_exclude_tried_station(self):
         first = self.post().json()['primary']
         for phase, stop in [('pickup',first['pickup']), ('return',first['dropoff'])]:

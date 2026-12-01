@@ -149,6 +149,35 @@ describe("station map interaction", () => {
     expect(marker.bubblingMouseEvents).toBe(false);
   });
 
+  it("opens details from any station dot before a ride is planned", () => {
+    const { onStation, onPick } = render(null, null);
+    const marker = layers.markers.find((p) => p.center[0] === station.lat);
+    marker.eventHandlers.click();
+    expect(onStation).toHaveBeenCalledExactlyOnceWith(station);
+    expect(onPick).not.toHaveBeenCalled();
+    expect(marker.bubblingMouseEvents).toBe(false);
+  });
+
+  it.each([null, route])("anchors selected details to a station with route %s", (currentRoute) => {
+    renderToStaticMarkup(
+      <RideMap
+        stations={[station, destination]}
+        route={currentRoute}
+        origin={station.id}
+        destination={destination.id}
+        ageLimit={900}
+        selecting={null}
+        onPick={vi.fn()}
+        onStation={vi.fn()}
+        selectedStation={station}
+        stationDetails={<div>{station.name}: 3 bikes, 5 open docks</div>}
+      />,
+    );
+    expect(layers.popups).toHaveLength(1);
+    expect(layers.popups[0].position).toEqual([station.lat, station.lon]);
+    expect(renderToStaticMarkup(layers.popups[0].children)).toContain("3 bikes, 5 open docks");
+  });
+
   it("sets a location instead of opening details while picking an endpoint", () => {
     const { onStation, onPick } = render("origin");
     pin("pin-pickup").eventHandlers.click();

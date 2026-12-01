@@ -72,10 +72,11 @@ describe("walking-limit suggestion", () => {
     expect(widerIsBetter(risky, plan(null))).toBe(false);
   });
 
-  it("steps through the walking limits the RL policy supports", () => {
+  it("steps through walking limits up to 20 minutes", () => {
     expect(nextWalk(5)).toBe(10);
     expect(nextWalk(10)).toBe(15);
-    expect(nextWalk(15)).toBeNull();
+    expect(nextWalk(15)).toBe(20);
+    expect(nextWalk(20)).toBeNull();
   });
 
   it("names what the longer walk buys, in a word for the switch", () => {

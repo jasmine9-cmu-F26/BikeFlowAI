@@ -105,6 +105,8 @@ class Planner:
         rl_wait = 0
         if requested == 'RL':
             try:
+                if request.get('preference') == 'least_walk':
+                    raise ValueError('Least-walking preference uses B3 ranking instead of PPO')
                 if snapshot['mode'] == 'fixture' or policy is None:
                     raise ValueError('RL requires real model artifacts and decision data')
                 if method != 'B3' or snapshot['active_method'] != 'lightgbm_sigmoid':
@@ -156,7 +158,10 @@ class Planner:
                                       total_minutes=round(return_min + r['walk_minutes'] - lead, 1), score=score))
         if not pairs:
             return self.no_plan(requested, 'No plan fits the 60-minute forecast window with available predictions.', warnings)
-        pairs.sort(key=lambda p: (-p['score'], p['total_minutes']))
+        if request.get('preference') == 'least_walk':
+            pairs.sort(key=lambda p: (p['pickup']['walk_minutes'] + p['dropoff']['walk_minutes'], -p['score'], p['total_minutes']))
+        else:
+            pairs.sort(key=lambda p: (-p['score'], p['total_minutes']))
         primary = pairs[0]
         # Alternatives are from the initial decision; never claim they are failure-state actions.
         backups = []

@@ -51,6 +51,7 @@ class PlanRequest(BaseModel):
     departure_time: datetime
     historical_timestamp: datetime | None = None
     walk_limit_minutes: float = Field(default=5, ge=0, le=20)
+    preference: Literal['balanced', 'least_walk'] = 'balanced'
     mode: Literal['fixture', 'replay', 'live'] = 'replay'
     method: Literal['B1', 'B2', 'B3', 'RL'] = 'B3'
     scenario: Literal['normal', 'model-missing', 'stale'] = 'normal'
@@ -200,6 +201,8 @@ def return_replan(values, snap):
     rl_station = None
     if values['method'] == 'RL':
         try:
+            if values.get('preference') == 'least_walk':
+                raise ValueError('Least-walking preference uses B3 ranking instead of PPO')
             if snap['mode'] == 'fixture' or snap['active_method'] != 'lightgbm_sigmoid' or 'id' not in source:
                 raise ValueError('Real forecasts and a station current position are required')
             if abs((values['departure_time']-q).total_seconds()) > 6:
@@ -226,7 +229,10 @@ def return_replan(values, snap):
             choices.append((1-RISK*(1-p)-APP_LAM*st['walk_minutes'], dict(pickup=None,
                            dropoff=planner.stop(st, states, p, h, arrival, q), wait_minutes=0,
                            ride_minutes=round(ride, 1), ride_method=source_method, total_minutes=round(ride+st['walk_minutes'], 1))))
-    choices.sort(key=lambda c: -c[0])
+    if values.get('preference') == 'least_walk':
+        choices.sort(key=lambda c: (c[1]['dropoff']['walk_minutes'], -c[0]))
+    else:
+        choices.sort(key=lambda c: -c[0])
     if not choices:
         return planner.no_plan(values['method'], 'No untried return station fits the constraints.', warnings)
     return dict(status='ok', requested_method=values['method'], actual_method='RL_return' if rl_station else method, planner_version='decision-pair-v1',

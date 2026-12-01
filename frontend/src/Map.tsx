@@ -1,9 +1,10 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import {
   MapContainer,
   CircleMarker,
   Marker,
   Polyline,
+  Popup,
   useMap,
   useMapEvents,
 } from "react-leaflet";
@@ -301,6 +302,8 @@ type Props = {
   selecting: "origin" | "destination" | null;
   onPick: (p: Point) => void;
   onStation: (s: Station) => void;
+  selectedStation?: Station | null;
+  stationDetails?: ReactNode;
   // A click on the map itself (not a station, not while picking): closes details.
   onBackground?: () => void;
   // Revealed outcomes of the shown route, and of the B1 baseline's stops where
@@ -442,7 +445,7 @@ export default function RideMap(props: Props) {
             <CircleMarker
               key={s.id}
               center={[s.lat, s.lon]}
-              radius={risk ? 6 : 4.5}
+              radius={risk ? 8 : 7}
               bubblingMouseEvents={false}
               pathOptions={{
                 // Stop dots, like a transit map: the color carries the status,
@@ -566,6 +569,20 @@ export default function RideMap(props: Props) {
           at={b && samePlace(s, b) ? "Destination" : a && samePlace(s, a) ? "Start" : undefined}
         />
       ))}
+      {props.selectedStation && props.stationDetails && (
+        <Popup
+          key={props.selectedStation.id}
+          position={[props.selectedStation.lat, props.selectedStation.lon]}
+          closeButton={false}
+          closeOnClick={false}
+          autoClose={false}
+          minWidth={260}
+          maxWidth={320}
+          className="station-popup"
+        >
+          {props.stationDetails}
+        </Popup>
+      )}
     </MapContainer>
   );
 }

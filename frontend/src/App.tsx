@@ -223,6 +223,9 @@ export default function App() {
   const [destination, setDestination] = useState<Endpoint>("chicago:21");
   const [when, setWhen] = useState(HIST);
   const [offset, setOffset] = useState(0);
+  const [preference, setPreference] = useState<"balanced" | "least_walk">(
+    "balanced",
+  );
   const [walk, setWalk] = useState(5);
   // Fixture-only failure scenarios (stale data, missing model) stay for tests.
   const [scenario] = useState("normal");
@@ -347,6 +350,7 @@ export default function App() {
     setRevealed(null);
     setBaseline(null);
     setWider(null);
+    requestRef.current?.abort();
     // With a plan on screen, replan in place: the old result stays until the
     // new one arrives. A date being typed is skipped until it is complete.
     if (didPlan) {
@@ -362,7 +366,18 @@ export default function App() {
     setChange(null);
     setRouteOrigin(origin);
     setRouteDestination(destination);
-  }, [mode, when, offset, walk, method, origin, destination, scenario, reload]);
+  }, [
+    mode,
+    when,
+    offset,
+    preference,
+    walk,
+    method,
+    origin,
+    destination,
+    scenario,
+    reload,
+  ]);
   useEffect(() => setRevealed(null), [shownRoute]);
   useEffect(() => () => requestRef.current?.abort(), []);
   // Plan once new inputs (a story, a longer walk) are applied, after the reset effect above.
@@ -380,6 +395,7 @@ export default function App() {
     setMode("replay");
     setWhen(s.when);
     setOffset(0);
+    setPreference("balanced");
     setOrigin(s.origin);
     setDestination(s.destination);
     setWalk(s.walk);
@@ -435,7 +451,10 @@ export default function App() {
       method,
       scenario,
       walk_limit_minutes: walk,
-      departure_time: new Date(now.getTime() + offset * 60000).toISOString(),
+      preference,
+      departure_time: new Date(
+        now.getTime() + Math.max(0, offset) * 60000,
+      ).toISOString(),
       ...(mode === "live" ? {} : { historical_timestamp: historical(when) }),
     };
   };
@@ -453,22 +472,28 @@ export default function App() {
     setBaseline(null);
     setWider(null);
     try {
-      const p = await api<Plan>("/plan", body(), ctrl.signal);
+      const request = body();
+      const p = await api<Plan>("/plan", request, ctrl.signal);
       // The map's endpoints switch together with the route they belong to.
       setRouteOrigin(origin);
       setRouteDestination(destination);
       setPlan(p);
       setShownRoute(p.primary);
       setSelectedAlternativeIndex(null);
-      // Sparse short-walk result: quietly check the next limit and offer it only if it clearly helps.
-      const w = nextWalk(walk);
-      if (w !== null && needsWiderWalk(p)) {
-        api<Plan>("/plan", { ...body(), walk_limit_minutes: w }, ctrl.signal)
-          .then((wp) => {
-            if (!ctrl.signal.aborted && widerIsBetter(p, wp))
-              setWider({ walk: w, plan: wp });
-          })
-          .catch(() => {});
+      // Check successive limits; a failed 10-minute search must not hide a 15-minute route.
+      if (needsWiderWalk(p)) {
+        for (let w = nextWalk(walk); w !== null; w = nextWalk(w)) {
+          const wp = await api<Plan>(
+            "/plan",
+            { ...request, walk_limit_minutes: w },
+            ctrl.signal,
+          ).catch(() => null);
+          if (!wp || ctrl.signal.aborted) break;
+          if (widerIsBetter(p, wp)) {
+            setWider({ walk: w, plan: wp });
+            break;
+          }
+        }
       }
     } catch (e) {
       if (!ctrl.signal.aborted) {
@@ -820,6 +845,73 @@ export default function App() {
               setSelecting(null);
             }}
             onStation={setSelected}
+            selectedStation={selected}
+            stationDetails={
+              selected && (
+                <div className="station-card">
+                  <div className="station-card-title">
+                    <h3>{selected.name}</h3>
+                    <button
+                      className="icon-btn"
+                      aria-label="Close station details"
+                      onClick={() => setSelected(null)}
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+                  <div className="counts">
+                    <span>
+                      <b>{selected.bikes}</b> bikes
+                    </span>
+                    <span>
+                      <b>{selected.docks}</b> open docks
+                    </span>
+                  </div>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>In</th>
+                        <th>Bike there</th>
+                        <th>Room to dock</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {[10, 20, 30, 40, 50, 60].map((h) => (
+                        <tr key={h}>
+                          <td>{h} min</td>
+                          <td>{pct(selected.forecast[h]?.p_bike ?? null)}</td>
+                          <td>{pct(selected.forecast[h]?.p_dock ?? null)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <small>
+                    Chance of at least one bike or open dock at each future
+                    time.
+                  </small>
+                  <div className="station-actions">
+                    <button
+                      onClick={() => {
+                        setOrigin(selected.id);
+                        setSelecting(null);
+                        setSelected(null);
+                      }}
+                    >
+                      Use as start
+                    </button>
+                    <button
+                      onClick={() => {
+                        setDestination(selected.id);
+                        setSelecting(null);
+                        setSelected(null);
+                      }}
+                    >
+                      Use as destination
+                    </button>
+                  </div>
+                </div>
+              )
+            }
             onBackground={() => setSelected(null)}
             outcomes={
               revealed && revealed.route === mapRoute ? revealed : undefined
@@ -880,46 +972,6 @@ export default function App() {
               </button>
             </div>
           )}
-          {selected && (
-            <div className="station-card">
-              <div className="station-card-title">
-                <h3>{selected.name}</h3>
-                <button
-                  className="icon-btn"
-                  aria-label="Close station details"
-                  onClick={() => setSelected(null)}
-                >
-                  <X size={16} />
-                </button>
-              </div>
-              <div className="counts">
-                <span>
-                  <b>{selected.bikes}</b> bikes
-                </span>
-                <span>
-                  <b>{selected.docks}</b> open docks
-                </span>
-              </div>
-              <table>
-                <thead>
-                  <tr>
-                    <th>In</th>
-                    <th>Bike there</th>
-                    <th>Room to dock</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {[10, 20, 30, 40, 50, 60].map((h) => (
-                    <tr key={h}>
-                      <td>{h} min</td>
-                      <td>{pct(selected.forecast[h]?.p_bike ?? null)}</td>
-                      <td>{pct(selected.forecast[h]?.p_dock ?? null)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
         </section>
         <div className="trip-column">
           <section className="search-card" aria-label="Your trip">
@@ -972,6 +1024,20 @@ export default function App() {
                   <option value={0}>Leave now</option>
                   <option value={10}>Leave in 10 min</option>
                   <option value={20}>Leave in 20 min</option>
+                  {mode !== "live" && (
+                    <option value={-1}>Choose replay date & time?</option>
+                  )}
+                </select>
+                <select
+                  className="chip-select"
+                  aria-label="Route preference"
+                  value={preference}
+                  onChange={(e) =>
+                    setPreference(e.target.value as "balanced" | "least_walk")
+                  }
+                >
+                  <option value="balanced">Recommended</option>
+                  <option value="least_walk">Least walking</option>
                 </select>
                 <WalkChoice
                   walk={walk}
@@ -980,6 +1046,33 @@ export default function App() {
                   onChange={setWalk}
                 />
               </div>
+              {offset === -1 && mode !== "live" && (
+                <div className="departure-field">
+                  <label className="field-label" htmlFor="departure-time">
+                    Departure time <span>Chicago time</span>
+                  </label>
+                  <input
+                    id="departure-time"
+                    aria-describedby="departure-hint"
+                    type="datetime-local"
+                    required
+                    value={when}
+                    min={
+                      mode === "replay"
+                        ? health?.replay_window?.start.slice(0, 16)
+                        : "2021-05-03T00:00"
+                    }
+                    max={mode === "replay" ? "2021-07-25T23:59" : undefined}
+                    onChange={(e) => setWhen(e.target.value)}
+                  />
+                  <p className="departure-hint" id="departure-hint">
+                    Choose a time within the historical replay dates.
+                  </p>
+                </div>
+              )}
+              <p className="walk-explanation">
+                Walking limit is per end. Times are approximate.
+              </p>
               {!didPlan && (
                 <button
                   className="primary-btn"
@@ -1102,8 +1195,18 @@ export default function App() {
                     <span> min</span>
                   </h2>
                   <p className="route-arrive">
-                    {goWord(shownRoute)}, arrive{" "}
-                    {clock(arrivalTime(shownRoute))}
+                    {offset !== 0 && shownRoute.pickup
+                      ? `Leave at ${clock(new Date(new Date(shownRoute.pickup.estimated_arrival_time).getTime() - (shownRoute.pickup.walk_minutes + shownRoute.wait_minutes) * 60000).toISOString())}${shownRoute.wait_minutes > 0 ? ` ? wait ${shownRoute.wait_minutes} min` : ""}`
+                      : goWord(shownRoute)}
+                    , arrive {clock(arrivalTime(shownRoute))}
+                  </p>
+                  <p>
+                    Total walking:{" "}
+                    {(
+                      (shownRoute.pickup?.walk_minutes ?? 0) +
+                      shownRoute.dropoff.walk_minutes
+                    ).toFixed(1)}{" "}
+                    min ? limit {walk} min per end
                   </p>
                   <Timeline route={shownRoute} />
                   {mode === "replay" && !revealed && (
