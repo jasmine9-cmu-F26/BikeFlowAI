@@ -121,8 +121,8 @@ function BaselinePin({
     () =>
       pinIcon(
         outcome.phase,
-        (at ? `${at} · a` : "A") +
-          ` counts-only app would ${outcome.phase === "pickup" ? "pick up" : "return"} here`,
+        `${at ? `${at} · counts` : "Counts"}-only app's ` +
+          (outcome.phase === "pickup" ? "bike" : "dock"),
         OUTCOME_STATUS[outcome.status],
         outcome,
         " b1-pin",

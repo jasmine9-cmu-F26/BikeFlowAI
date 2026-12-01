@@ -81,7 +81,11 @@ describe("walking-limit suggestion", () => {
   it("names what the longer walk buys, in a word for the switch", () => {
     const risky = plan(route(0.7, 0.95), [route(0.6, 0.9)]);
     expect(widerReason(plan(null), plan(route(0.9, 0.9)))).toBe("possible");
-    expect(widerReason(risky, plan(route(0.95, 0.95, "c")))).toBe("safer");
+    expect(widerReason(risky, plan(route(0.95, 0.95, "c")))).toBe("bike");
+    expect(
+      widerReason(plan(route(0.95, 0.6)), plan(route(0.95, 0.9, "a", "c"))),
+    ).toBe("dock");
+    expect(widerReason(risky, plan(route(0.78, 0.95, "c")))).toBe("safer");
     expect(
       widerReason(plan(route(0.95, 0.95)), plan(route(0.95, 0.95), [route(0.9, 0.9)])),
     ).toBe("backup");
@@ -93,7 +97,7 @@ describe("walking-limit suggestion", () => {
     expect(widerRows(current, wider)).toEqual([
       "Pick up at north · 99% bike (now 38%)",
       "1 alternative instead of 0",
-      "4.0 min total walking (now 4.0)",
+      "4 min total walking (now 4)",
     ]);
   });
 });

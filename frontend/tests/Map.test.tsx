@@ -437,12 +437,12 @@ describe("bike / dock risk layer", () => {
         }}
       />,
     );
-    expect(pin("pin-pickup").icon.html).toContain("At arrival: 4 bikes");
+    expect(pin("pin-pickup").icon.html).toContain("Had 4 bikes");
     expect(pin("pin-pickup").icon.html).toContain("outcome-available");
     const b1 = pin("b1-pin");
     expect(b1.position).toEqual([bystander.lat, bystander.lon]);
-    expect(b1.icon.html).toContain("A counts-only app would return here");
-    expect(b1.icon.html).toContain("At arrival: full");
+    expect(b1.icon.html).toContain("Counts-only app's dock");
+    expect(b1.icon.html).toContain("Full by then");
     expect(b1.icon.className).toContain("status-empty");
   });
 
@@ -474,7 +474,7 @@ describe("bike / dock risk layer", () => {
     );
     expect(pin("endpoint-end")).toBeUndefined();
     expect(pin("b1-pin").icon.html).toContain(
-      "Destination · a counts-only app would return here",
+      "Destination · counts-only app's dock",
     );
   });
 });

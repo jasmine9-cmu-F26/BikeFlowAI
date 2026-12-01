@@ -102,7 +102,7 @@ describe("timeline", () => {
     expect(steps[1].title).toBe("Ride about 12 min");
     expect(steps[2].detail).toBe("18 open docks now · very likely room");
     expect(steps[3]).toMatchObject({
-      title: "Walk 4.5 min",
+      title: "Walk 5 min",
       detail: "to your destination",
     });
     expect(steps[4]).toMatchObject({
@@ -243,7 +243,7 @@ describe("routeChoices", () => {
       "Recommended",
       "Bike at Canal",
       "Bike at Canal",
-      "Wait 6.6 min",
+      "Wait 7 min",
     ]);
   });
 
@@ -258,6 +258,15 @@ describe("routeChoices", () => {
     expect(routeChoices(best, [there])[1].note).toBe(
       "Dock at your destination",
     );
+  });
+
+  it("doesn't call a risky route recommended, only the best within the walk", () => {
+    const risky = route({ pickup: stop("Larrabee", 0.1, 0, at) });
+    const other = route({ pickup: stop("Canal", 0.05, 4, at) });
+    expect(routeChoices(risky, [other], 5)[0].note).toBe(
+      "Best within a 5\u2011min walk", // non-breaking hyphen: keeps "5-min" together in the chip
+    );
+    expect(routeChoices(best, [other], 5)[0].note).toBe("Recommended");
   });
 
   it("offers no choice when there is only one route", () => {

@@ -4,7 +4,9 @@ import {
   Bike,
   ChevronLeft,
   ChevronRight,
+  CircleCheck,
   CircleHelp,
+  CircleX,
   Clock3,
   Footprints,
   Info,
@@ -29,9 +31,16 @@ import {
 } from "./PlanNotices";
 import { routeOnMap } from "./routeOnMap";
 import RouteChoices from "./RouteChoices";
-import { errorText, noPlanText } from "./messages";
+import { errorText, noPlanText, warningText } from "./messages";
 import { debounced } from "./autoReplan";
-import { revealAttempts, type Outcome } from "./reveal";
+import {
+  b1Outcomes,
+  revealAttempts,
+  verdict,
+  type Outcome,
+  type Verdict,
+} from "./reveal";
+import { routeReasons } from "./why";
 import { replanChange } from "./replanChange";
 import {
   arrivalTime,
@@ -76,7 +85,7 @@ const STORIES: Story[] = [
   {
     id: "dock-commute",
     name: "The dock fills up",
-    blurb: "Chinatown to Michigan Ave: open docks now, none when you arrive",
+    blurb: "Chinatown to Michigan Ave: open docks now. Will they last?",
     // Times end in 6: replay decisions snap to :x6, and RL only runs on the grid.
     // From 8:06 Michigan & Lake is full at every check from 8:16 to 8:36, so the
     // outcome does not hinge on how fast the rider actually rides.
@@ -90,8 +99,7 @@ const STORIES: Story[] = [
   {
     id: "evening-oldtown",
     name: "Full at the evening rush",
-    blurb:
-      "Into Old Town after work: two docks now, none by the time you get there",
+    blurb: "Into Old Town after work: two docks now. Will they last?",
     when: "2021-07-22T17:46",
     origin: "chicago:21",
     destination: "chicago:23",
@@ -123,11 +131,9 @@ const STORIES: Story[] = [
     layer: "bike",
   },
 ];
-// Never round a probability up to a certainty.
+// Never show a probability as a certainty.
 const pct = (p: number | null) =>
-  p === null
-    ? "Unavailable"
-    : Math.min(Math.round(p * 100), p < 1 ? 99 : 100) + "%";
+  p === null ? "Unavailable" : Math.min(Math.round(p * 100), 99) + "%";
 // Planning methods in rider words; the B/RL codes stay under "Plan details".
 const methods: Record<Method, string> = {
   B3: "Our forecast (default)",
@@ -415,12 +421,43 @@ export default function App() {
   }
   const stationName = (id: string) =>
     stations.find((s) => s.id === id)?.name ?? id;
-  function outcomeText(o: Outcome) {
-    const where = `${o.phase === "pickup" ? "Pickup" : "Return"} at ${stationName(o.station_id)}`;
-    if (o.status === "unobservable") return `${where}: not recorded`;
-    if (o.phase === "pickup")
-      return `${where}: ${o.status === "available" ? `${o.observed} bikes there` : "no bikes"}`;
-    return `${where}: ${o.status === "available" ? `${o.observed} open docks` : "full"}`;
+  // The check's answer: did our plan work, and would a counts-only app have?
+  function revealVerdicts(): Verdict[] {
+    if (!revealed) return [];
+    const { b1Route, ours, b1 } = revealed;
+    const theirIds = b1Route ? [b1Route.pickup?.id, b1Route.dropoff.id] : [];
+    const focus = ours.find(
+      (o) => !theirIds.includes(o.station_id),
+    )?.station_id;
+    const mine = verdict(ours, stationName, "plan", focus);
+    if (!revealed.compared) return [mine];
+    if (!b1Route)
+      return [
+        mine,
+        {
+          tone: "failed",
+          title: "A counts-only app finds no ride",
+          detail: `Nothing within a ${walk}-min walk.`,
+        },
+      ];
+    if (!b1.length)
+      return [
+        mine,
+        {
+          tone: mine.tone,
+          title: "A counts-only app picks the same stations",
+          detail: "",
+        },
+      ];
+    return [
+      mine,
+      verdict(
+        b1Outcomes(b1Route, ours, b1),
+        stationName,
+        "b1",
+        b1[0]?.station_id,
+      ),
+    ];
   }
   const stations = snap?.stations.length ? snap.stations : registry;
   const body = (): Request => {
@@ -1038,7 +1075,7 @@ export default function App() {
               ) : (
                 <>
                   <RouteChoices
-                    choices={routeChoices(plan.primary, plan.backups)}
+                    choices={routeChoices(plan.primary, plan.backups, walk)}
                     selected={selectedAlternativeIndex}
                     onPick={(i) => {
                       setSelectedAlternativeIndex(i);
@@ -1047,6 +1084,24 @@ export default function App() {
                       );
                     }}
                   />
+                  {/* After a reported failure, the replan notice says why instead. */}
+                  {!failed.length &&
+                    routeReasons(
+                      shownRoute,
+                      plan,
+                      destinationStation(routeOrigin, snap?.stations || []),
+                      destinationStation(
+                        routeDestination,
+                        snap?.stations || [],
+                      ),
+                    ).map((r) => (
+                      <p key={r.title} className="route-reason">
+                        <TriangleAlert size={13} />
+                        <span>
+                          <strong>{r.title}</strong> {r.detail}
+                        </span>
+                      </p>
+                    ))}
                   <h2 className="route-headline">
                     {Math.round(shownRoute.total_minutes)}
                     <span> min</span>
@@ -1057,48 +1112,38 @@ export default function App() {
                   </p>
                   <Timeline route={shownRoute} />
                   {mode === "replay" && !revealed && (
-                    <button
-                      className="secondary-btn"
-                      onClick={reveal}
-                      disabled={revealing}
-                    >
-                      {revealing
-                        ? "Checking the 2021 records…"
-                        : "See what really happened"}
-                    </button>
+                    <div className="check-answer">
+                      <button
+                        className="secondary-btn"
+                        onClick={reveal}
+                        disabled={revealing}
+                      >
+                        {revealing
+                          ? "Checking the 2021 records…"
+                          : "Did it work? Check the 2021 records"}
+                      </button>
+                      <small>
+                        Replays use real 2021 days, so we can check.
+                      </small>
+                    </div>
                   )}
                   {revealed && (
-                    <div className="what-happened">
-                      <h3>What really happened</h3>
-                      <ul className="outcomes">
-                        {revealed.ours.map((o, i) => (
-                          <li key={i} className={o.status}>
-                            {outcomeText(o)}
-                          </li>
-                        ))}
-                      </ul>
-                      {revealed.compared && (
-                        <>
-                          <h3>An app showing only current counts</h3>
-                          {!revealed.b1Route ? (
-                            <p className="outcomes-same">
-                              Would have found no ride within your walk.
-                            </p>
-                          ) : revealed.b1.length ? (
-                            <ul className="outcomes">
-                              {revealed.b1.map((o, i) => (
-                                <li key={i} className={o.status}>
-                                  {outcomeText(o)}
-                                </li>
-                              ))}
-                            </ul>
+                    <div className="what-happened" role="status">
+                      {revealVerdicts().map((v) => (
+                        <div key={v.title} className={`verdict ${v.tone}`}>
+                          {v.tone === "worked" ? (
+                            <CircleCheck size={16} />
+                          ) : v.tone === "failed" ? (
+                            <CircleX size={16} />
                           ) : (
-                            <p className="outcomes-same">
-                              Would have picked the same stations.
-                            </p>
+                            <CircleHelp size={16} />
                           )}
-                        </>
-                      )}
+                          <div>
+                            <strong>{v.title}</strong>
+                            {v.detail && <p>{v.detail}</p>}
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   )}
                   <details className="fold">
@@ -1143,6 +1188,7 @@ export default function App() {
                 )}
                 <div className="warnings">
                   {[...plan.warnings, ...(revealed ? [revealed.warning] : [])]
+                    .map(warningText)
                     .filter(Boolean)
                     .map((w, i) => (
                       <div key={i}>
@@ -1151,25 +1197,32 @@ export default function App() {
                       </div>
                     ))}
                 </div>
-                <dl className="diagnostics">
-                  <dt>Method</dt>
-                  <dd>
-                    {methods[plan.requested_method]} ·{" "}
-                    {plan.requested_method === plan.actual_method
-                      ? plan.actual_method
-                      : `${plan.requested_method} → ${plan.actual_method}`}
-                  </dd>
-                  <dt>Decision time</dt>
-                  <dd>{clock(plan.decision_time)} Chicago</dd>
-                  <dt>Model</dt>
-                  <dd>{plan.model_version || "No model loaded"}</dd>
-                  <dt>Data age</dt>
-                  <dd>{plan.data_age_seconds ?? "—"} s</dd>
-                  <dt>Request</dt>
-                  <dd>
-                    {plan.request_id} · {plan.latency_ms} ms
-                  </dd>
-                </dl>
+                <details className="diagnostics">
+                  <summary>Technical details</summary>
+                  <dl>
+                    <dt>Method</dt>
+                    <dd>
+                      {methods[plan.requested_method]} ·{" "}
+                      {plan.requested_method === plan.actual_method
+                        ? plan.actual_method
+                        : `${plan.requested_method} → ${plan.actual_method}`}
+                    </dd>
+                    <dt>Decision time</dt>
+                    <dd>{clock(plan.decision_time)} Chicago</dd>
+                    <dt>Model</dt>
+                    <dd>{plan.model_version || "No model loaded"}</dd>
+                    <dt>Station data</dt>
+                    <dd>
+                      {plan.data_age_seconds == null
+                        ? "—"
+                        : `${plan.data_age_seconds} s old`}
+                    </dd>
+                    <dt>Request</dt>
+                    <dd>
+                      {plan.request_id} · {plan.latency_ms} ms
+                    </dd>
+                  </dl>
+                </details>
               </details>
             </section>
           )}

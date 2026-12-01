@@ -7,11 +7,11 @@ import {
   type Station,
 } from "./api";
 import { RISK_THRESHOLD } from "./Map";
+import { failChance } from "./why";
 
 const HORIZONS = [10, 20, 30, 40, 50, 60];
-// Never round a probability up to a certainty.
-const pct = (p: number) =>
-  Math.min(Math.round(p * 100), p < 1 ? 99 : 100) + "%";
+// Never show a probability as a certainty.
+const pct = (p: number) => Math.min(Math.round(p * 100), 99) + "%";
 
 function pDock(s: Station | undefined, h: number) {
   const v = s?.forecast?.[h]?.p_dock;
@@ -65,9 +65,6 @@ export default function DockInsight({
     (r) => r?.dropoff.id === dest.id,
   )?.dropoff;
   const h = sameStop?.horizon_minutes ?? route.dropoff.horizon_minutes;
-  const at =
-    sameStop?.effective_prediction_time ??
-    route.dropoff.effective_prediction_time;
   const pDest = pDock(dest, h);
   if (pDest === null) return null;
   const chosen = stations.find((s) => s.id === route.dropoff.id);
@@ -75,6 +72,13 @@ export default function DockInsight({
   const rerouted = route.dropoff.id !== dest.id;
   const risky = pDest < RISK_THRESHOLD;
   const b1 = baseline?.primary?.dropoff;
+  const docks = `${dest.docks} open dock${dest.docks === 1 ? "" : "s"}`;
+  const walk = Math.max(1, Math.round(route.dropoff.walk_minutes));
+  // Bars carry the clock time ("8:16"), so nobody has to add "+10" to the hour.
+  const barTime = (hh: number) =>
+    clock(
+      new Date(Date.parse(plan.decision_time) + hh * 60000).toISOString(),
+    ).replace(/\s?[AP]M$/, "");
   return (
     <section
       className={
@@ -83,20 +87,19 @@ export default function DockInsight({
       aria-label="Return dock forecast"
     >
       <span className="eyebrow">
-        <Layers size={12} /> RETURN CHECK · DOCK FORECAST
+        <Layers size={12} /> DOCK FORECAST
       </span>
       {rerouted ? (
         <>
           <strong>Return moved to {route.dropoff.name}</strong>
           <p>
-            {dest.name} shows <b>{dest.docks} open docks</b> right now, but the
-            forecast gives only <b>{pct(pDest)}</b> chance of an open dock by{" "}
-            {clock(at)}.
+            {dest.name} has <b>{docks}</b> now, but a <b>{failChance(pDest)}</b>{" "}
+            chance it's full when you arrive.
             {pChosen !== null && (
               <>
                 {" "}
-                {route.dropoff.name} is a {route.dropoff.walk_minutes} min walk
-                away at <b>{pct(pChosen)}</b>.
+                {route.dropoff.name} is a {walk}-min walk away:{" "}
+                <b>{failChance(pChosen)}</b>.
               </>
             )}
           </p>
@@ -107,18 +110,21 @@ export default function DockInsight({
             {risky ? "This dock may fill up" : "Open dock expected"}
           </strong>
           <p>
-            {dest.name}: <b>{dest.docks} open docks</b> now →{" "}
-            <b>{pct(pDest)}</b> chance by {clock(at)}.
-            {risky && " Keep an alternative in reach."}
+            {dest.name}: <b>{docks}</b> now, <b>{failChance(pDest)}</b> chance
+            it's full when you arrive.
+            {risky && " Keep a backup in reach."}
           </p>
         </>
       )}
       <div
         className="dock-trend"
-        aria-label={`Open-dock forecast at ${dest.name}`}
+        aria-label={`Chance of an open dock at ${dest.name}`}
       >
         {HORIZONS.map((hh) => {
           const p = pDock(dest, hh);
+          // The axis starts at 50%: chances that matter sit between 80 and 100,
+          // where bars drawn from zero all look the same height.
+          const height = Math.max(3, Math.max(0, (p ?? 0) - 0.5) * 2 * 38);
           return (
             <span
               key={hh}
@@ -127,16 +133,15 @@ export default function DockInsight({
                 (hh === h ? "arrival" : "")
               }
             >
-              <i style={{ height: `${Math.max(3, (p ?? 0) * 38)}px` }} />
+              <i style={{ height: `${height}px` }} />
               <b>{p === null ? "—" : pct(p)}</b>
-              <small>+{hh}</small>
+              <small>{hh === h ? "arrival" : barTime(hh)}</small>
             </span>
           );
         })}
       </div>
       <small className="dock-trend-caption">
-        Open-dock chance at {dest.name} · minutes from now · outlined = your
-        arrival
+        Chance of an open dock at {dest.name}
       </small>
       {onCompare && !b1 && (
         <button
@@ -149,22 +154,20 @@ export default function DockInsight({
           ) : (
             <TriangleAlert size={13} />
           )}
-          What would a current-count app do?
+          What would a counts-only app do?
           <ArrowRight size={13} />
         </button>
       )}
       {b1 && (
         <div className="baseline-line">
-          <b>B1 · current counts only</b> → returns at <b>{b1.name}</b> (
-          {b1.docks} open docks now)
-          {b1.id === route.dropoff.id
-            ? " — same choice as this plan."
-            : ` — ignores the ${pct(
-                pDock(
-                  stations.find((s) => s.id === b1.id),
-                  b1.horizon_minutes,
-                ) ?? 1,
-              )} forecast.`}
+          {b1.id === route.dropoff.id ? (
+            <>A counts-only app picks the same dock.</>
+          ) : (
+            <>
+              A counts-only app returns at <b>{b1.name}</b>: it sees {b1.docks}{" "}
+              open dock{b1.docks === 1 ? "" : "s"} and doesn't look ahead.
+            </>
+          )}
         </div>
       )}
     </section>
