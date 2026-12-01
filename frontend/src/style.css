@@ -1466,9 +1466,9 @@ h1 > span {
   padding: 0 6px;
   border: 0;
   border-radius: 6px;
-  /* White keys on the tinted bar, so the choices stand apart from "Walk ≤" and "min". */
-  background: #fff;
-  box-shadow: inset 0 0 0 1px var(--line);
+  /* A shade off the bar: enough to tell the keys from "Walk ≤" and "min",
+     quiet enough that only the chosen (green) and suggested (yellow) keys stand out. */
+  background: #eceee7;
   font: inherit;
   color: #33493d;
 }
