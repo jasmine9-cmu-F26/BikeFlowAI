@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowRight,
   ArrowUpDown,
   Bike,
   ChevronLeft,
@@ -29,14 +28,15 @@ import {
   widerIsBetter,
 } from "./PlanNotices";
 import { routeOnMap } from "./routeOnMap";
+import RouteChoices from "./RouteChoices";
 import { debounced } from "./autoReplan";
 import { revealAttempts, type Outcome } from "./reveal";
 import { replanChange } from "./replanChange";
 import {
   arrivalTime,
   goWord,
-  headline,
   legNudge,
+  routeChoices,
   skipNote,
   timeline,
   type Step,
@@ -245,9 +245,7 @@ export default function App() {
   const [selectedAlternativeIndex, setSelectedAlternativeIndex] = useState<
     number | null
   >(null);
-  // The alternative under the pointer in the list, previewed on the map.
-  const [preview, setPreview] = useState<number | null>(null);
-  const mapRoute = routeOnMap(plan, shownRoute, preview);
+  const mapRoute = routeOnMap(plan, shownRoute);
   // Station details close like a map app's place panel: Esc or a click on the map.
   useEffect(() => {
     if (!selected && !settings) return;
@@ -340,7 +338,6 @@ export default function App() {
     setRevealed(null);
     setBaseline(null);
     setWider(null);
-    setPreview(null);
     // With a plan on screen, replan in place: the old result stays until the
     // new one arrives. A date being typed is skipped until it is complete.
     if (didPlan) {
@@ -380,6 +377,28 @@ export default function App() {
     setMethod(s.method);
     setLayer(s.layer);
     setPendingRun(true);
+  }
+  // Back to the first screen and its stories. The trip fields stay filled in;
+  // the plan and everything said about it goes.
+  function startOver() {
+    auto.cancel();
+    requestRef.current?.abort();
+    const replanned = failed.length > 0;
+    setDidPlan(false);
+    setLoading(false);
+    setError("");
+    setPlan(null);
+    setShownRoute(null);
+    setSelectedAlternativeIndex(null);
+    setFailed([]);
+    setChange(null);
+    setRevealed(null);
+    setBaseline(null);
+    setWider(null);
+    setRouteOrigin(origin);
+    setRouteDestination(destination);
+    // A replan moved the map to the failed attempt's time; load the chosen time again.
+    if (replanned) setReload((n) => n + 1);
   }
   async function compareBaseline() {
     if (!plan) return;
@@ -882,6 +901,15 @@ export default function App() {
         </section>
         <div className="trip-column">
           <section className="search-card" aria-label="Your trip">
+            {didPlan && (
+              <button
+                type="button"
+                className="text-link start-over"
+                onClick={startOver}
+              >
+                <ChevronLeft size={14} /> Start over
+              </button>
+            )}
             {!didPlan && (
               <>
                 <h1>Where are you riding?</h1>
@@ -1007,17 +1035,16 @@ export default function App() {
                 </div>
               ) : (
                 <>
-                  {selectedAlternativeIndex !== null && (
-                    <button
-                      className="text-link back-link"
-                      onClick={() => {
-                        setSelectedAlternativeIndex(null);
-                        setShownRoute(plan.primary);
-                      }}
-                    >
-                      <ChevronLeft size={14} /> Back to the recommended route
-                    </button>
-                  )}
+                  <RouteChoices
+                    choices={routeChoices(plan.primary, plan.backups)}
+                    selected={selectedAlternativeIndex}
+                    onPick={(i) => {
+                      setSelectedAlternativeIndex(i);
+                      setShownRoute(
+                        i === null ? plan.primary : plan.backups[i],
+                      );
+                    }}
+                  />
                   <h2 className="route-headline">
                     {Math.round(shownRoute.total_minutes)}
                     <span> min</span>
@@ -1142,38 +1169,6 @@ export default function App() {
                   </dd>
                 </dl>
               </details>
-              {plan.backups.length > 0 && (
-                <details className="fold">
-                  <summary>Other routes ({plan.backups.length})</summary>
-                  {plan.backups.map((r, i) => (
-                    <button
-                      className={
-                        "alternative" +
-                        (selectedAlternativeIndex === i ? " selected" : "")
-                      }
-                      key={i}
-                      onMouseEnter={() => setPreview(i)}
-                      onMouseLeave={() => setPreview(null)}
-                      onFocus={() => setPreview(i)}
-                      onBlur={() => setPreview(null)}
-                      onClick={() => {
-                        setSelectedAlternativeIndex(i);
-                        setShownRoute(r);
-                        setPreview(null);
-                      }}
-                    >
-                      <span>
-                        <strong>{headline(r)}</strong>
-                        <small>
-                          {r.pickup ? `${r.pickup.name} → ` : ""}
-                          {r.dropoff.name}
-                        </small>
-                      </span>
-                      <ArrowRight size={16} />
-                    </button>
-                  ))}
-                </details>
-              )}
             </section>
           )}
         </div>

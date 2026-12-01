@@ -38,9 +38,41 @@ export function goWord(r: Route) {
   return r.wait_minutes > 0 ? `Wait ${minutes(r.wait_minutes)}` : "Leave now";
 }
 
-/** One-line summary, used for the other routes. */
-export function headline(r: Route) {
-  return `${Math.round(r.total_minutes)} min · ${goWord(r).toLowerCase()}`;
+export type RouteChoice = {
+  // Index into plan.backups; null is the recommended route.
+  index: number | null;
+  minutes: number;
+  note: string;
+};
+
+/**
+ * The routes a rider can switch between, recommended first. Each other route
+ * is named by what it does differently: the bike station first, since that is
+ * where the rider goes first, then the dock, then the wait.
+ */
+export function routeChoices(
+  primary: Route | null,
+  backups: Route[],
+): RouteChoice[] {
+  if (!primary || !backups.length) return [];
+  const note = (r: Route) => {
+    if (r.pickup && r.pickup.id !== primary.pickup?.id)
+      return `Bike at ${r.pickup.name}`;
+    if (r.dropoff.id !== primary.dropoff.id) return `Dock at ${r.dropoff.name}`;
+    return r.wait_minutes > 0 ? `Wait ${minutes(r.wait_minutes)}` : "Leave now";
+  };
+  return [
+    {
+      index: null,
+      minutes: Math.round(primary.total_minutes),
+      note: "Recommended",
+    },
+    ...backups.map((r, i) => ({
+      index: i,
+      minutes: Math.round(r.total_minutes),
+      note: note(r),
+    })),
+  ];
 }
 
 /** When the rider reaches the destination: the return time plus the last walk. */

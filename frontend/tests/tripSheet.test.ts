@@ -4,8 +4,8 @@ import {
   arrivalTime,
   chance,
   goWord,
-  headline,
   legNudge,
+  routeChoices,
   skipNote,
   timeline,
 } from "../src/tripSheet";
@@ -73,21 +73,6 @@ describe("goWord", () => {
     expect(goWord(route())).toBe("Leave now");
     expect(goWord(route({ wait_minutes: 10 }))).toBe("Wait 10 min");
     expect(goWord(route({ pickup: null }))).toBe("Keep riding");
-  });
-});
-
-describe("headline", () => {
-  it("leads with the door-to-door time and when to go", () => {
-    expect(headline(route())).toBe("17 min · leave now");
-    expect(headline(route({ wait_minutes: 10, total_minutes: 26 }))).toBe(
-      "26 min · wait 10 min",
-    );
-  });
-
-  it("says keep riding when the rider already has a bike", () => {
-    expect(headline(route({ pickup: null, total_minutes: 14.1 }))).toBe(
-      "14 min · keep riding",
-    );
   });
 });
 
@@ -229,5 +214,47 @@ describe("skipNote", () => {
       ),
     ).toBeNull();
     expect(skipNote("end", undefined, "State", 30, "x")).toBeNull();
+  });
+});
+
+describe("routeChoices", () => {
+  const best = route();
+  const at = "2021-07-13T07:50:00-05:00";
+
+  it("lists the recommended route first, then each other route", () => {
+    const other = route({
+      dropoff: stop("Wells", 0.95, 3, at),
+      total_minutes: 19.2,
+    });
+    expect(routeChoices(best, [other])).toEqual([
+      { index: null, minutes: 17, note: "Recommended" },
+      { index: 0, minutes: 19, note: "Dock at Wells" },
+    ]);
+  });
+
+  it("names what differs from the recommended route", () => {
+    const bike = route({ pickup: stop("Canal", 0.98, 4, at) });
+    const both = route({
+      pickup: stop("Canal", 0.98, 4, at),
+      dropoff: stop("Wells", 0.95, 3, at),
+    });
+    const wait = route({ wait_minutes: 6.6 });
+    expect(routeChoices(best, [bike, both, wait]).map((c) => c.note)).toEqual([
+      "Recommended",
+      "Bike at Canal",
+      "Bike at Canal",
+      "Wait 6.6 min",
+    ]);
+  });
+
+  it("only compares docks once the rider already has a bike", () => {
+    const riding = route({ pickup: null });
+    const other = route({ pickup: null, dropoff: stop("Wells", 0.95, 3, at) });
+    expect(routeChoices(riding, [other])[1].note).toBe("Dock at Wells");
+  });
+
+  it("offers no choice when there is only one route", () => {
+    expect(routeChoices(best, [])).toEqual([]);
+    expect(routeChoices(null, [best])).toEqual([]);
   });
 });
