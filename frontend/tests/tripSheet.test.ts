@@ -253,6 +253,13 @@ describe("routeChoices", () => {
     expect(routeChoices(riding, [other])[1].note).toBe("Dock at Wells");
   });
 
+  it("calls a dock at the destination the destination", () => {
+    const there = route({ dropoff: stop("Michigan", 0.4, 0, at) });
+    expect(routeChoices(best, [there])[1].note).toBe(
+      "Dock at your destination",
+    );
+  });
+
   it("offers no choice when there is only one route", () => {
     expect(routeChoices(best, [])).toEqual([]);
     expect(routeChoices(null, [best])).toEqual([]);

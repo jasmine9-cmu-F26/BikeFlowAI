@@ -58,7 +58,11 @@ export function routeChoices(
   const note = (r: Route) => {
     if (r.pickup && r.pickup.id !== primary.pickup?.id)
       return `Bike at ${r.pickup.name}`;
-    if (r.dropoff.id !== primary.dropoff.id) return `Dock at ${r.dropoff.name}`;
+    if (r.dropoff.id !== primary.dropoff.id)
+      // No walk after the return means the dock is the destination itself.
+      return r.dropoff.walk_minutes === 0
+        ? "Dock at your destination"
+        : `Dock at ${r.dropoff.name}`;
     return r.wait_minutes > 0 ? `Wait ${minutes(r.wait_minutes)}` : "Leave now";
   };
   return [
