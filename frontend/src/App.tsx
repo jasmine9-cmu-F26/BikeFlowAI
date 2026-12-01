@@ -29,6 +29,7 @@ import {
 } from "./PlanNotices";
 import { routeOnMap } from "./routeOnMap";
 import RouteChoices from "./RouteChoices";
+import { errorText, noPlanText } from "./messages";
 import { debounced } from "./autoReplan";
 import { revealAttempts, type Outcome } from "./reveal";
 import { replanChange } from "./replanChange";
@@ -990,7 +991,7 @@ export default function App() {
               <TriangleAlert size={18} />
               <div>
                 <strong>Let’s adjust that</strong>
-                <p>{error}</p>
+                <p>{errorText(error)}</p>
               </div>
             </div>
           )}
@@ -1018,20 +1019,21 @@ export default function App() {
               {change && (
                 <div className="replan-notice" role="status">
                   <strong>{change.headline}</strong>
-                  <ul>
-                    {change.rows.map((r) => (
-                      <li key={r}>{r}</li>
-                    ))}
-                  </ul>
+                  {change.rows.length > 0 && (
+                    <ul>
+                      {change.rows.map((r) => (
+                        <li key={r}>{r}</li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               )}
               {plan.status === "no_plan" || !shownRoute ? (
                 <div className="no-plan">
                   <h2 className="route-headline">
-                    No ride within a {walk}-min walk
+                    {noPlanText(plan.no_plan_reason, walk).title}
                   </h2>
-                  <p>{plan.no_plan_reason}</p>
-                  <p>Try a longer walk or another station.</p>
+                  <p>{noPlanText(plan.no_plan_reason, walk).hint}</p>
                 </div>
               ) : (
                 <>

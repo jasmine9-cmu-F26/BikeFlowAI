@@ -1,21 +1,10 @@
-import { clock, type Plan, type Route } from "./api";
-
-type Stop = NonNullable<Route["pickup"]>;
-const pct = (p: number) =>
-  Math.min(Math.round(p * 100), p < 1 ? 99 : 100) + "%";
-// A pickup's walk is from where the rider stands; a return's is on to the
-// destination, so 0 there means the dock is the destination itself.
-const walkText = (what: "Pickup" | "Return", minutes: number) => {
-  const m = Math.round(minutes);
-  if (what === "Pickup") return `${m} min walk away`;
-  return m === 0 ? "at your destination" : `${m} min walk to your destination`;
-};
-const move = (what: "Pickup" | "Return", from: Stop, to: Stop, noun: string) =>
-  `${what}: ${from.name} → ${to.name} · ${walkText(what, to.walk_minutes)} · ${pct(to.probability)} ${noun}`;
+import type { Plan, Route } from "./api";
 
 /**
- * After "No bike at pickup" / "No dock at return": what the new plan changed,
- * so the rider is not left to spot a different station name on their own.
+ * After "No bike at pickup" / "No dock at return": what happened, then only
+ * what moved, so the rider is not left to spot a different station name on
+ * their own. The route under the notice already shows the wait, the times and
+ * how likely each station is, so none of that is repeated here.
  */
 export function replanChange(
   previous: Route,
@@ -23,32 +12,25 @@ export function replanChange(
   next: Plan,
 ) {
   const failed = (phase === "pickup" ? previous.pickup : previous.dropoff)!;
-  const missing = phase === "pickup" ? "No bike" : "No dock";
-  const reached = `Planned from ${clock(failed.estimated_arrival_time)}, when you reached ${failed.name}`;
+  const headline = `${phase === "pickup" ? "No bike" : "No dock"} at ${failed.name}`;
   const route = next.status === "ok" ? next.primary : null;
-  if (!route)
-    return {
-      headline: `${missing} at ${failed.name}, and no other station fits your walking limit`,
-      rows: [reached],
-    };
+  // The no-ride message under the notice says why; do not say it twice.
+  if (!route) return { headline, rows: [] };
   const rows: string[] = [];
-  if (phase === "pickup" && route.pickup) {
-    rows.push(move("Pickup", failed, route.pickup, "bike"));
-    if (route.wait_minutes > 0)
-      rows.push(`Wait ${Math.round(route.wait_minutes)} min there first`);
+  if (phase === "pickup")
+    rows.push(
+      route.pickup
+        ? `Pick up at ${route.pickup.name} instead, a ${Math.round(route.pickup.walk_minutes)} min walk`
+        : "Keep going without a bike",
+    );
+  if (route.dropoff.id !== previous.dropoff.id) {
+    // A return's walk is on to the destination; 0 means the dock is the destination.
+    const walk = Math.round(route.dropoff.walk_minutes);
+    rows.push(
+      phase === "pickup"
+        ? `Return at ${route.dropoff.name} instead`
+        : `Return at ${route.dropoff.name} instead, ${walk === 0 ? "right at your destination" : `a ${walk} min walk to your destination`}`,
+    );
   }
-  // A full dock leaves the rider on the bike: only the return can move.
-  rows.push(
-    phase === "pickup" && route.dropoff.id === previous.dropoff.id
-      ? `Return: still ${route.dropoff.name}`
-      : move("Return", previous.dropoff, route.dropoff, "dock"),
-  );
-  rows.push(reached);
-  const instead =
-    phase === "pickup"
-      ? route.pickup
-        ? `pick up at ${route.pickup.name} instead`
-        : "keep going without a bike"
-      : `return at ${route.dropoff.name} instead`;
-  return { headline: `${missing} at ${failed.name}, so ${instead}`, rows };
+  return { headline, rows };
 }
