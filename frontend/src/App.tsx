@@ -1025,7 +1025,7 @@ export default function App() {
                   <option value={10}>Leave in 10 min</option>
                   <option value={20}>Leave in 20 min</option>
                   {mode !== "live" && (
-                    <option value={-1}>Choose replay date & time?</option>
+                    <option value={-1}>Choose replay date & time…</option>
                   )}
                 </select>
                 <select
@@ -1196,7 +1196,7 @@ export default function App() {
                   </h2>
                   <p className="route-arrive">
                     {offset !== 0 && shownRoute.pickup
-                      ? `Leave at ${clock(new Date(new Date(shownRoute.pickup.estimated_arrival_time).getTime() - (shownRoute.pickup.walk_minutes + shownRoute.wait_minutes) * 60000).toISOString())}${shownRoute.wait_minutes > 0 ? ` ? wait ${shownRoute.wait_minutes} min` : ""}`
+                      ? `Leave at ${clock(new Date(new Date(shownRoute.pickup.estimated_arrival_time).getTime() - (shownRoute.pickup.walk_minutes + shownRoute.wait_minutes) * 60000).toISOString())}${shownRoute.wait_minutes > 0 ? ` · wait ${shownRoute.wait_minutes} min` : ""}`
                       : goWord(shownRoute)}
                     , arrive {clock(arrivalTime(shownRoute))}
                   </p>
@@ -1206,7 +1206,7 @@ export default function App() {
                       (shownRoute.pickup?.walk_minutes ?? 0) +
                       shownRoute.dropoff.walk_minutes
                     ).toFixed(1)}{" "}
-                    min ? limit {walk} min per end
+                    min · limit {walk} min per end
                   </p>
                   <Timeline route={shownRoute} />
                   {mode === "replay" && !revealed && (
