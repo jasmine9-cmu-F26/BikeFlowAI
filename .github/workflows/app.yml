@@ -20,3 +20,46 @@ jobs:
         working-directory: frontend
       - run: npm test
         working-directory: frontend
+
+  render-smoke:
+    name: Render image smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build Render image
+        run: docker build -f deploy/render/Dockerfile -t bikeflow-render:ci .
+      - name: Start Render container
+        run: docker run -d --name bikeflow-render-ci -p 127.0.0.1:10000:10000 bikeflow-render:ci
+      - name: Check homepage and plan a Replay trip
+        shell: bash
+        run: |
+          base_url=http://127.0.0.1:10000
+          health=$(curl -fsS --max-time 5 --retry 30 --retry-connrefused --retry-delay 1 "$base_url/api/health")
+          jq -e '.status == "ready" and .replay_data_ready == true and .data_source == "bundled_m3_tune"' <<< "$health"
+
+          page=$(curl -fsS --max-time 10 "$base_url/")
+          grep -Fq '<div id="root"></div>' <<< "$page"
+          entry=$(sed -n 's/.*<script type="module"[^>]*src="\([^"]*\)".*/\1/p' <<< "$page")
+          [[ "$entry" == /assets/*.js ]]
+          curl -fsS --max-time 10 -o /dev/null "$base_url$entry"
+
+          curl -fsS --max-time 20 --json @- "$base_url/api/plan" <<'JSON' | jq -e '.status == "ok" and .mode == "replay" and .actual_method == "B3" and .primary.pickup.id != null and .primary.dropoff.id != null'
+          {
+            "mode": "replay",
+            "method": "B3",
+            "origin": "chicago:14",
+            "destination": "chicago:21",
+            "walk_limit_minutes": 10,
+            "historical_timestamp": "2021-07-20T08:06:00-05:00",
+            "departure_time": "2021-07-20T08:06:00-05:00"
+          }
+          JSON
+      - name: Show container logs on failure
+        if: failure()
+        run: docker logs bikeflow-render-ci || true
+      - name: Remove test container
+        if: always()
+        run: docker rm -f bikeflow-render-ci || true
