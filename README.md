@@ -2,7 +2,9 @@
 
 Divvy / Chicago trip planning with predicted pickup/return availability and backup stations. Project repository: [jasmine9-cmu-F26/BikeFlowAI](https://github.com/jasmine9-cmu-F26/BikeFlowAI).
 
-**The 32-station app data protocol is frozen as version 1 and passes bounded source feasibility.** Audited feature/label tables, the preliminary forecaster, forward-chained policy probabilities and replay evaluator are implemented. A local React/FastAPI trip planner now supports clearly separated synthetic examples, historical replay and live station data; see [app setup and limitations](docs/app_demo.md).
+**The 32-station app data protocol is frozen as version 1 and passes bounded source feasibility.** Audited feature/label tables, a calibrated forecaster, forward-chained policy probabilities and a replay evaluator are implemented. A local React/FastAPI trip planner serves clearly separated synthetic examples, historical replay and live station data; see [app setup and limitations](docs/app_demo.md).
+
+Start with [system architecture](docs/architecture.md) for the components, the request path and the fallback chain, and [team contributions](CONTRIBUTIONS.md) for who built what. `AI_USAGE.md` records the external resources and how AI tools were used.
 
 ## Run the application
 
@@ -72,7 +74,7 @@ $DataRoot = Join-Path $DivvyRoot 'chicago_historical_2021_sample'
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-`make data PYTHON=.venv/Scripts/python.exe` downloads/reuses the bounded sample and rebuilds the app audit. Raw/processed data stays outside Git. See [data setup](data/README.md) and [cleanup validation](reports/chicago_historical_audit/app32/validation.md). No model training/evaluation targets exist yet.
+`make data PYTHON=.venv/Scripts/python.exe` downloads/reuses the bounded sample and rebuilds the app audit. Raw/processed data stays outside Git. See [data setup](data/README.md) and [cleanup validation](reports/chicago_historical_audit/app32/validation.md). The training, forward-chaining, replay and evaluation targets are `make train`, `make forward`, `make rl-train` and `make rl-eval`; each writes its results into `reports/`.
 
 Current full-GBFS collection runs in **Google Apps Script every nominal 5 minutes**, saving complete polls to private Google Drive through **2026-12-12 23:59 America/Los_Angeles**. Initial scheduled execution evidence was supplied and checked; the Windows two-minute task is now **disabled**, with its existing data preserved. Laptop uptime is no longer required. Shared quotas, storage limits and best-effort scheduling still apply. See [collector operations](docs/gbfs_collector.md).
 
@@ -101,7 +103,7 @@ The [final app32 pipeline audit](reports/final_pipeline_audit/README.md) include
 Google v2 health is active: the user-supplied initial report shows 2/2 scheduled slots successful, zero failures/missing slots, 298.934-second cadence and 2,078 stations. This short window is not a full-day uptime measurement; see [health evidence](reports/final_pipeline_audit/collector_health/google_health.json). The five-minute cloud trigger and disabled local task are not reinstalled by this audit.
 
 
-## Milestone 3 forecaster (preliminary, tune split)
+## Forecaster (tune split, calibration and test held back)
 
 [Forecaster results](reports/forecaster_m3/README.md): LightGBM + sigmoid calibration predicts bike/dock unavailability at 10–60 minutes from the audited causal features. On the **tune** split (calibration/test untouched), Brier is **34% (bike) / 30% (dock)** lower than the better of B1/B2, meeting the proposal's 10% goal at every horizon, and **~10%** lower than a stronger calibrated-persistence baseline (B1-cal); 95% day-block bootstrap intervals exclude zero at every horizon. ECE is ≤2.3 pp. Forward-chaining train-pool probabilities for RL, a replay demo, and a FastAPI `/health` + `/forecast` wrapper with LightGBM → B2 → unavailable fallbacks are in `scripts/model/`. Reproduce with `make train`, `make forward`, `make replay-demo` (set `DATA_ROOT`). B3/RL planning is in the next section.
 
