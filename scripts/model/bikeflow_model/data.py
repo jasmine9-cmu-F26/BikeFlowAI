@@ -31,23 +31,36 @@ def pipeline_root(data_root: Path) -> Path:
     return Path(data_root) / 'processed/final_pipeline_v1'
 
 
-def load_split(data_root: Path, splits: list[str], schema: dict | None = None) -> pd.DataFrame:
-    """Return features joined to labels for the given chronological splits."""
+def load_split(data_root: Path, splits: list[str], schema: dict | None = None, *, with_labels=True) -> pd.DataFrame:
+    """Read the requested partitions, optionally without opening any label files."""
     schema = schema or load_schema()
     root = pipeline_root(data_root)
     feats = feature_columns(schema)
     keep = ['row_id', 'split', 'request_time'] + [c for c in feats if c not in ('station_id', 'horizon_minutes')]
-    con = duckdb.connect()
-    con.execute('SET threads=4')
+    def partitions(kind):
+        paths = []
+        for split in splits:
+            parts = sorted((root / kind).glob(f'*_{split}.parquet'))
+            if not parts:
+                raise FileNotFoundError(f'no {kind} parts for split {split} under {root}')
+            paths.extend(str(part) for part in parts)
+        return paths
+
+    columns = ['f.station_id', 'f.horizon_minutes', *('f.' + c for c in keep)]
+    tables = 'read_parquet(?) f'
+    parameters = [partitions('features')]
+    if with_labels:
+        columns.extend('l.' + c for c in LABEL_KEEP if c != 'row_id')
+        tables += ' JOIN read_parquet(?) l USING (row_id)'
+        parameters.append(partitions('labels'))
     marks = ','.join('?' for _ in splits)
     query = (
-        f"SELECT f.station_id, f.horizon_minutes, {', '.join('f.' + c for c in keep)}, "
-        f"{', '.join('l.' + c for c in LABEL_KEEP if c != 'row_id')} "
-        f"FROM read_parquet(?) f JOIN read_parquet(?) l USING (row_id) "
+        f"SELECT {', '.join(columns)} FROM {tables} "
         f"WHERE f.split IN ({marks}) ORDER BY f.request_time, f.station_id, f.horizon_minutes"
     )
-    df = con.execute(query, [str(root / 'features/*.parquet'), str(root / 'labels/*.parquet'), *splits]).df()
-    con.close()
+    with duckdb.connect() as con:
+        con.execute('SET threads=4')
+        df = con.execute(query, [*parameters, *splits]).df()
     return add_derived(df)
 
 

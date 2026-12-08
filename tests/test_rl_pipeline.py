@@ -7,7 +7,7 @@ processes, as `make pipeline` does.
 """
 
 from pathlib import Path
-import csv, importlib.util, json, shutil, subprocess, sys, tempfile, unittest
+import csv, hashlib, importlib.util, json, shutil, subprocess, sys, tempfile, unittest
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -21,15 +21,17 @@ SPLITS = [("train", 0, 35), ("tune", 35, 39)]
 TUNE_METHODS = ("B1", "B1cal", "B2", "LGBM_raw", "LGBM")
 
 
-def write_tables(root, seed=0, step=600):
+def write_tables(root, seed=0, step=600, include_test=False):
     """Features, labels and forecaster scores; low stock now means likely empty later."""
     rng = np.random.default_rng(seed)
     table = root / "processed/final_pipeline_v1"
     for sub in ["features", "labels", "B2"]:
         (table / sub).mkdir(parents=True)
-    forward, tune = [], []
+    forward = []
+    scored = {"tune": [], "test": []}
+    splits = SPLITS + ([("test", 98, 101)] if include_test else [])
     for station in STATIONS:
-        for split, lo, hi in SPLITS:
+        for split, lo, hi in splits:
             q = np.arange(T0 + lo * DAY, T0 + hi * DAY - 3600, step, dtype=np.int64)
             n = len(q)
             feats, labels = [], []
@@ -94,7 +96,7 @@ def write_tables(root, seed=0, step=600):
                         cols[f"p_dock_unavailable_{m}"] = (
                             dock_p if m == "LGBM" else np.full(n, 0.5)
                         )
-                    tune.append(pa.table(cols))
+                    scored[split].append(pa.table(cols))
             name = station.replace(":", "_")
             pq.write_table(
                 pa.concat_tables(feats), table / f"features/{name}_{split}.parquet"
@@ -107,7 +109,15 @@ def write_tables(root, seed=0, step=600):
     pq.write_table(
         pa.concat_tables(forward), models / "forward_train_predictions.parquet"
     )
-    pq.write_table(pa.concat_tables(tune), models / "tune_predictions.parquet")
+    pq.write_table(
+        pa.concat_tables(scored["tune"]), models / "tune_predictions.parquet"
+    )
+    if include_test:
+        final = models.parent / "forecaster_final"
+        final.mkdir()
+        pq.write_table(
+            pa.concat_tables(scored["test"]), final / "predictions_test.parquet"
+        )
     return table
 
 
@@ -156,7 +166,13 @@ def add_replay_tables(table):
     )
     times = [
         (T0 + d * DAY + 600 * m + 700, split)
-        for d, split in ((1, "train"), (15, "train"), (22, "train"), (29, "train"), (36, "tune"))
+        for d, split in (
+            (1, "train"),
+            (15, "train"),
+            (22, "train"),
+            (29, "train"),
+            (36, "tune"),
+        )
         for m in range(0, 120, 7)
     ]
     pq.write_table(
@@ -210,7 +226,7 @@ class PipelineSmokeTests(unittest.TestCase):
     def test_forecaster_outputs_to_rl_evaluation_runs_end_to_end(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            add_replay_tables(write_tables(root))
+            add_replay_tables(write_tables(root, include_test=True))
             project = replay_project(root)
             ppo = root / "models/rl_dev/ppo.zip"
             common = ["--data-root", str(root), "--project-root", str(project)]
@@ -246,6 +262,57 @@ class PipelineSmokeTests(unittest.TestCase):
                 summary = {r["policy"]: r for r in csv.DictReader(f)}
             manifest = json.loads((reports / "run_manifest.json").read_text())
             training = json.loads(ppo.with_suffix(".json").read_text())
+
+            cli = [sys.executable, str(PROJECT / "scripts/rl/evaluate.py"), *common]
+            candidate = root / "candidate_reports"
+            subprocess.run(
+                cli
+                + [
+                    "--compare-candidates",
+                    "--bootstrap",
+                    "20",
+                    "--reports",
+                    str(candidate),
+                ],
+                **run,
+            )
+            selection = json.loads((candidate / "run_manifest.json").read_text())
+            self.assertEqual(selection["selected_candidate_limit"], 3)
+            (root / "models/forecaster_v0_m3/manifest.json").write_text("{}")
+            subprocess.run(
+                cli
+                + [
+                    "--freeze-from",
+                    str(candidate / "run_manifest.json"),
+                    "--rl-model",
+                    str(ppo),
+                ],
+                **run,
+            )
+
+            final = root / "models/forecaster_final"
+            scores = final / "predictions_test.parquet"
+            config = final / "evaluation_config.json"
+            scores.with_suffix(".json").write_text(
+                json.dumps(
+                    dict(
+                        split="test",
+                        scores_sha256=hashlib.sha256(scores.read_bytes()).hexdigest(),
+                        frozen_config_sha256=hashlib.sha256(
+                            config.read_bytes()
+                        ).hexdigest(),
+                    )
+                )
+            )
+            final_reports = root / "final_reports"
+            subprocess.run(cli + ["--final", "--reports", str(final_reports)], **run)
+            final_run = json.loads((final_reports / "run_manifest.json").read_text())
+            with open(final_reports / "summary.csv", newline="") as f:
+                final_summary = {r["policy"]: r for r in csv.DictReader(f)}
+            self.assertTrue(final_run["test_opened"])
+            self.assertEqual(final_run["candidate_limit"], 3)
+            self.assertEqual(set(final_summary), {"B1", "B2", "B3", "RL"})
+            self.assertGreater(int(final_summary["B3"]["observed"]), 0)
         self.assertEqual(set(summary), {"B1", "B2", "B3", "RL"})
         self.assertGreater(int(summary["B3"]["observed"]), 0)
         self.assertEqual(manifest["split"], "tune")
@@ -306,7 +373,13 @@ class PipelineSmokeTests(unittest.TestCase):
             sorted(
                 (lam, p, s)
                 for lam in ("0.01", "0.04")
-                for p, s in (("B1", ""), ("B2", ""), ("B3", ""), ("RL", "0"), ("RL", "1"))
+                for p, s in (
+                    ("B1", ""),
+                    ("B2", ""),
+                    ("B3", ""),
+                    ("RL", "0"),
+                    ("RL", "1"),
+                )
             ),
         )
         rl_vs_b3 = {
@@ -333,7 +406,12 @@ class PipelineSmokeTests(unittest.TestCase):
             },
         )
         self.assertEqual(
-            (manifest["lams"], manifest["seeds"], manifest["requests"], manifest["split"]),
+            (
+                manifest["lams"],
+                manifest["seeds"],
+                manifest["requests"],
+                manifest["split"],
+            ),
             ([0.01, 0.04], [0, 1], "grid", "tune"),
         )
         if importlib.util.find_spec("matplotlib"):

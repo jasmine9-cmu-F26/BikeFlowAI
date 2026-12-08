@@ -9,7 +9,7 @@ helps), B2 the training-period availability rate, B3 the calibrated forecaster.
 
 import numpy as np
 
-from replay_env import STEP, WAIT
+from replay_env import STEP
 
 SOURCES = ("B1", "B2", "B3")
 
@@ -46,8 +46,8 @@ def greedy(source, lam, mu, c, f=0.0):
                 wait_value = max(
                     wait_value, 1 - (1 + c + f) * p_next - lam * slot["walk_minutes"]
                 )
-        if mask[WAIT]:
-            scores[WAIT] = (
+        if mask[env.wait_action]:
+            scores[env.wait_action] = (
                 wait_value - mu * STEP / 60 if np.isfinite(wait_value) else -1e9
             )
         return int(np.argmax(scores))
