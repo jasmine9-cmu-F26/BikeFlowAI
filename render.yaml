@@ -1,0 +1,19 @@
+# Single-origin Replay demo. No database, secrets, or private data download required.
+services:
+  - type: web
+    name: bikeflow-demo
+    runtime: docker
+    plan: free
+    branch: main
+    dockerfilePath: ./deploy/render/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    envVars:
+      - key: BIKEFLOW_LIVE
+        value: "0"
+      - key: OMP_NUM_THREADS
+        value: "1"
+      - key: OPENBLAS_NUM_THREADS
+        value: "1"
+      - key: MKL_NUM_THREADS
+        value: "1"

@@ -40,29 +40,33 @@ const plan = (primary: Route | null): Plan => ({
   data_age_seconds: 30,
 });
 
+// The notice says what happened and what moved; the route below it already
+// shows the wait, the times and how likely each station is.
 describe("saying what a replan after a failed attempt changed", () => {
-  it("names the new pickup and keeps the return when it did not move", () => {
+  it("names the new pickup and leaves an unchanged return out", () => {
     expect(
       replanChange(route("a", "b"), "pickup", plan(route("c", "b"))),
     ).toEqual({
-      headline: "No bike at a, so pick up at c instead",
-      rows: [
-        "Pickup: a → c · 3 min walk away · 90% bike",
-        "Return: still b",
-        "Planned from 8:10 AM, when you reached a",
-      ],
+      headline: "No bike at a",
+      rows: ["Pick up at c instead, a 3\u2011min walk"],
     });
+  });
+
+  it("adds the return when it moved too", () => {
+    expect(
+      replanChange(route("a", "b"), "pickup", plan(route("c", "d"))).rows,
+    ).toEqual([
+      "Pick up at c instead, a 3\u2011min walk",
+      "Return at d instead",
+    ]);
   });
 
   it("only moves the return when the dock was full, since you have the bike", () => {
     expect(
       replanChange(route("a", "b"), "return", plan(route(null, "d"))),
     ).toEqual({
-      headline: "No dock at b, so return at d instead",
-      rows: [
-        "Return: b → d · 2 min walk to your destination · 95% dock",
-        "Planned from 8:10 AM, when you reached b",
-      ],
+      headline: "No dock at b",
+      rows: ["Return at d instead, a 2\u2011min walk to your destination"],
     });
   });
 
@@ -70,13 +74,14 @@ describe("saying what a replan after a failed attempt changed", () => {
     const atDestination = route(null, "dest");
     atDestination.dropoff.walk_minutes = 0;
     expect(
-      replanChange(route("a", "b"), "return", plan(atDestination)).rows[0],
-    ).toBe("Return: b → dest · at your destination · 95% dock");
+      replanChange(route("a", "b"), "return", plan(atDestination)).rows,
+    ).toEqual(["Return at dest instead, right at your destination"]);
   });
 
-  it("says plainly when nothing else is in reach", () => {
-    expect(replanChange(route("a", "b"), "pickup", plan(null)).headline).toBe(
-      "No bike at a, and no other station fits your walking limit",
-    );
+  it("leaves the reason to the no-ride message when nothing else is in reach", () => {
+    expect(replanChange(route("a", "b"), "pickup", plan(null))).toEqual({
+      headline: "No bike at a",
+      rows: [],
+    });
   });
 });

@@ -70,6 +70,7 @@ export type Plan = {
   backup_semantics?: string;
 };
 export type Request = {
+  preference?: "balanced" | "least_walk";
   origin: Endpoint;
   destination: Endpoint;
   departure_time: string;

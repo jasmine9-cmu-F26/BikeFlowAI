@@ -10,23 +10,19 @@ const plan = { primary, backups } as unknown as Plan;
 
 describe("route on the map", () => {
   it("shows nothing before a plan exists", () => {
-    expect(routeOnMap(null, null, null)).toBeNull();
+    expect(routeOnMap(null, null)).toBeNull();
   });
 
-  it("follows the route whose details are open", () => {
-    expect(routeOnMap(plan, backups[1], null)).toBe(backups[1]);
+  it("follows the route the rider picked", () => {
+    expect(routeOnMap(plan, backups[1])).toBe(backups[1]);
   });
 
-  it("keeps the recommended trip on the map while browsing alternatives", () => {
-    expect(routeOnMap(plan, null, null)).toBe(primary);
-  });
-
-  it("previews the alternative under the pointer", () => {
-    expect(routeOnMap(plan, null, 0)).toBe(backups[0]);
+  it("falls back to the recommended trip", () => {
+    expect(routeOnMap(plan, null)).toBe(primary);
   });
 
   it("shows nothing when the plan found no ride", () => {
     const none = { primary: null, backups: [] } as unknown as Plan;
-    expect(routeOnMap(none, null, null)).toBeNull();
+    expect(routeOnMap(none, null)).toBeNull();
   });
 });

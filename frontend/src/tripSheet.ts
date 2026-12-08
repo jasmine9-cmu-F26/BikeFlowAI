@@ -2,6 +2,7 @@
 // when, in plain words; the numbers behind it stay under "Why this route?".
 import type { Route, Station } from "./api";
 import { RISK_THRESHOLD } from "./risk";
+import { failChance, stopWarnings } from "./why";
 
 type End = "bike" | "dock";
 
@@ -28,7 +29,8 @@ export function chance(p: number, end: End, now?: number) {
   return p >= 0.5 ? risky : poor;
 }
 
-const minutes = (n: number) => `${Math.round(n * 10) / 10} min`;
+// Whole minutes: "Walk 4.5 min" is harder to read and no more useful.
+const minutes = (n: number) => `${Math.max(1, Math.round(n))} min`;
 const count = (n: number, one: string, many: string) =>
   `${n} ${n === 1 ? one : many}`;
 
@@ -38,9 +40,57 @@ export function goWord(r: Route) {
   return r.wait_minutes > 0 ? `Wait ${minutes(r.wait_minutes)}` : "Leave now";
 }
 
-/** One-line summary, used for the other routes. */
-export function headline(r: Route) {
-  return `${Math.round(r.total_minutes)} min · ${goWord(r).toLowerCase()}`;
+export type RouteChoice = {
+  // Index into plan.backups; null is the recommended route.
+  index: number | null;
+  minutes: number;
+  note: string;
+  // A few words when this route is weaker than the recommended one.
+  warn?: string;
+};
+
+/**
+ * The routes a rider can switch between, recommended first. Each other route
+ * is named by what it does differently: the bike station first, since that is
+ * where the rider goes first, then the dock, then the wait. When even the
+ * recommended route is likely to fail, it is only the best within the walk.
+ */
+export function routeChoices(
+  primary: Route | null,
+  backups: Route[],
+  walk?: number,
+): RouteChoice[] {
+  if (!primary || !backups.length) return [];
+  const risky =
+    (primary.pickup?.probability ?? 1) < RISK_THRESHOLD ||
+    primary.dropoff.probability < RISK_THRESHOLD;
+  const note = (r: Route) => {
+    if (r.pickup && r.pickup.id !== primary.pickup?.id)
+      return `Bike at ${r.pickup.name}`;
+    if (r.dropoff.id !== primary.dropoff.id)
+      // No walk after the return means the dock is the destination itself.
+      return r.dropoff.walk_minutes === 0
+        ? "Dock at your destination"
+        : `Dock at ${r.dropoff.name}`;
+    return r.wait_minutes > 0 ? `Wait ${minutes(r.wait_minutes)}` : "Leave now";
+  };
+  return [
+    {
+      index: null,
+      minutes: Math.round(primary.total_minutes),
+      note:
+        risky && walk ? `Best within a ${walk}\u2011min walk` : "Recommended",
+    },
+    ...backups.map((r, i) => {
+      const warn = stopWarnings(r, primary)[0]?.short;
+      return {
+        index: i,
+        minutes: Math.round(r.total_minutes),
+        note: note(r),
+        ...(warn && { warn }),
+      };
+    }),
+  ];
 }
 
 /** When the rider reaches the destination: the return time plus the last walk. */
@@ -127,9 +177,10 @@ export function skipNote(
 ) {
   if (!s || s.id === chosenId) return null;
   const f = s.forecast?.[horizon];
-  // Same bands as chance(): below one in two is "likely", up to the risk line "might".
+  // Named whenever the route card gives it as the reason (1% risk or more);
+  // below one in two it is "likely", above that "might".
   const word = (p: number | null | undefined, likely: string, might: string) =>
-    p == null || p >= RISK_THRESHOLD
+    p == null || failChance(p) === "under 1%"
       ? null
       : `${p < 0.5 ? likely : might} by ${at}`;
   if (end === "start")

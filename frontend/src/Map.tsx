@@ -1,20 +1,22 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import {
   MapContainer,
   CircleMarker,
   Marker,
   Polyline,
+  Popup,
   useMap,
   useMapEvents,
 } from "react-leaflet";
 import { divIcon } from "leaflet";
+import { labelSide, type LabelSide } from "./labelSide";
 import type {
   FitBoundsOptions,
   LatLngBoundsExpression,
   Map as LeafletMap,
 } from "leaflet";
 import type { Endpoint, Route, Station, Point } from "./api";
-import { outcomeNote, type Outcome } from "./reveal";
+import { outcomeNote, type Against, type Outcome } from "./reveal";
 export type MapLayer = "bike" | "dock";
 import { RISK_HORIZON, RISK_THRESHOLD } from "./risk";
 import BaseMap from "./BaseMap";
@@ -89,11 +91,14 @@ const pinIcon = (
   status: keyof typeof COLORS,
   outcome?: Outcome,
   extraClass = "",
+  warn?: string,
+  side: LabelSide = "right",
 ) =>
   divIcon({
-    className: `trip-pin pin-${kind} status-${status}${extraClass}`,
+    className: `trip-pin pin-${kind} status-${status}${extraClass}${warn ? " has-warn" : ""} label-${side}`,
     html:
       `<span class="pin-label">${label}` +
+      (warn ? `<span class="pin-warn"> · ${warn}</span>` : "") +
       (outcome
         ? `<small class="pin-outcome outcome-${outcome.status}">${outcomeNote(outcome)}</small>`
         : "") +
@@ -101,8 +106,9 @@ const pinIcon = (
     iconSize: [14, 14],
     iconAnchor: [7, 7],
   });
-// After a reveal: where the current-count baseline would have gone instead,
-// colored by what was really there.
+// After a reveal: where the route it is compared with would have gone instead
+// (the counts-only app, or the recommended route when the rider picked
+// another), colored by what was really there.
 const OUTCOME_STATUS = {
   available: "ok",
   unavailable: "empty",
@@ -112,23 +118,28 @@ function BaselinePin({
   s,
   outcome,
   at,
+  who,
+  side,
 }: {
   s: Station;
   outcome: Outcome;
   at?: "Start" | "Destination";
+  who: Against;
+  side: LabelSide;
 }) {
-  const icon = useMemo(
-    () =>
-      pinIcon(
-        outcome.phase,
-        (at ? `${at} · a` : "A") +
-          ` counts-only app would ${outcome.phase === "pickup" ? "pick up" : "return"} here`,
-        OUTCOME_STATUS[outcome.status],
-        outcome,
-        " b1-pin",
-      ),
-    [s.id, outcome, at],
-  );
+  const icon = useMemo(() => {
+    const name = who === "recommended" ? "recommended route's" : "counts-only app's";
+    const label = at ? `${at} · ${name}` : name[0].toUpperCase() + name.slice(1);
+    return pinIcon(
+      outcome.phase,
+      `${label} ${outcome.phase === "pickup" ? "bike" : "dock"}`,
+      OUTCOME_STATUS[outcome.status],
+      outcome,
+      " b1-pin",
+      undefined,
+      side,
+    );
+  }, [s.id, outcome, at, who, side]);
   return (
     <Marker
       position={[s.lat, s.lon]}
@@ -141,10 +152,17 @@ function BaselinePin({
 // Your start / destination: a text tag. On a station the tag sits on that
 // station's own dot, so it keeps showing its availability color; a free map
 // point also gets a small hollow mark.
-const endpointIcon = (kind: "start" | "end", onStation: boolean, note?: string) =>
+const endpointIcon = (
+  kind: "start" | "end",
+  onStation: boolean,
+  note?: string,
+  side: LabelSide = "right",
+) =>
   divIcon({
-    className: `trip-endpoint endpoint-${kind}${onStation ? " on-station" : ""}${note ? " has-note" : ""}`,
-    html: `<span class="pin-label endpoint-label">${kind === "start" ? "Start" : "Destination"}${note ? ` · ${note}` : ""}</span>`,
+    className: `trip-endpoint endpoint-${kind}${onStation ? " on-station" : ""}${note ? " has-note" : ""} label-${side}`,
+    // The note is about a station the route stays away from: only it takes the
+    // warning color, the name stays quiet.
+    html: `<span class="pin-label endpoint-label">${kind === "start" ? "Start" : "Destination"}${note ? `<span class="endpoint-note"> · ${note}</span>` : ""}</span>`,
     iconSize: [14, 14],
     iconAnchor: [7, 7],
   });
@@ -160,17 +178,19 @@ function EndpointMarker({
   p,
   onStation,
   note,
+  side,
 }: {
   kind: "start" | "end";
   p: Point;
   onStation: boolean;
   note?: string;
+  side: LabelSide;
 }) {
   const icon = useMemo(() => {
-    if (note) return endpointIcon(kind, onStation, note);
+    if (note || side !== "right") return endpointIcon(kind, onStation, note, side);
     if (kind === "start") return onStation ? ICONS.startOnStation : ICONS.start;
     return onStation ? ICONS.endOnStation : ICONS.end;
-  }, [kind, onStation, note]);
+  }, [kind, onStation, note, side]);
   return (
     <Marker
       interactive={false}
@@ -189,6 +209,8 @@ function TripPin({
   waitMinutes,
   status,
   outcome,
+  warn,
+  side,
   onClick,
 }: {
   kind: "pickup" | "return";
@@ -197,12 +219,17 @@ function TripPin({
   waitMinutes?: number;
   status: keyof typeof COLORS;
   outcome?: Outcome;
+  // Only on a route weaker than the recommended one.
+  warn?: string;
+  side: LabelSide;
   onClick: () => void;
 }) {
   const label = pinLabel(kind, s, atEnd, waitMinutes);
+  // After the check the pin says what really happened; the warning is moot.
+  const shownWarn = outcome ? undefined : warn;
   const icon = useMemo(
-    () => pinIcon(kind, label, status, outcome),
-    [kind, label, status, outcome],
+    () => pinIcon(kind, label, status, outcome, "", shownWarn, side),
+    [kind, label, status, outcome, shownWarn, side],
   );
   return (
     <Marker
@@ -275,13 +302,18 @@ type Props = {
   selecting: "origin" | "destination" | null;
   onPick: (p: Point) => void;
   onStation: (s: Station) => void;
+  selectedStation?: Station | null;
+  stationDetails?: ReactNode;
   // A click on the map itself (not a station, not while picking): closes details.
   onBackground?: () => void;
   // Revealed outcomes of the shown route, and of the B1 baseline's stops where
   // it chose differently.
-  outcomes?: { ours: Outcome[]; b1: Outcome[] };
+  // `against` names that other route; the counts-only app unless given.
+  outcomes?: { ours: Outcome[]; b1: Outcome[]; against?: Against };
   // Why a station the rider named was skipped, shown on its endpoint tag.
   notes?: { start?: string; end?: string };
+  // Set only when the route on screen is weaker than the recommended one.
+  warnings?: { pickup?: string; return?: string };
   // Width in px of a panel floating over the map's left edge; fits keep clear of it.
   inset?: number;
 };
@@ -362,6 +394,18 @@ export default function RideMap(props: Props) {
     return s ? [{ o, s }] : [];
   });
   const b1At = (p: Point) => b1Shown.some(({ s }) => samePlace(s, p));
+  // Each tag sits on the side its own route legs leave free.
+  const legEnds = (p: Point): Point[] => {
+    if (!route) return [];
+    const from = route.pickup ?? a;
+    const ends: (Point | undefined)[] = [];
+    if (route.pickup && samePlace(p, route.pickup)) ends.push(a, route.dropoff);
+    if (samePlace(p, route.dropoff)) ends.push(from, b);
+    if (a && samePlace(p, a)) ends.push(route.pickup ?? route.dropoff);
+    if (b && samePlace(p, b)) ends.push(route.dropoff);
+    return ends.filter((q): q is Point => !!q);
+  };
+  const sideAt = (p: Point) => labelSide(p, legEnds(p));
   // With a plan on screen, color each station for the end of the trip it can
   // serve, at the time the rider would get there: bikes within walking reach of
   // the start, open docks within reach of the destination. The rest are greyed.
@@ -401,7 +445,7 @@ export default function RideMap(props: Props) {
             <CircleMarker
               key={s.id}
               center={[s.lat, s.lon]}
-              radius={risk ? 6 : 4.5}
+              radius={risk ? 8 : 7}
               bubblingMouseEvents={false}
               pathOptions={{
                 // Stop dots, like a transit map: the color carries the status,
@@ -468,6 +512,7 @@ export default function RideMap(props: Props) {
           p={a}
           onStation={isStation(a)}
           note={props.notes?.start}
+          side={sideAt(a)}
         />
       )}
       {b && !endAtReturn && !b1At(b) && (
@@ -476,6 +521,7 @@ export default function RideMap(props: Props) {
           p={b}
           onStation={isStation(b)}
           note={props.notes?.end}
+          side={sideAt(b)}
         />
       )}
       {pickupStation && (
@@ -491,6 +537,8 @@ export default function RideMap(props: Props) {
             route?.pickup?.horizon_minutes,
           )}
           outcome={props.outcomes?.ours.find((o) => o.phase === "pickup")}
+          warn={props.warnings?.pickup}
+          side={sideAt(pickupStation)}
           onClick={click(pickupStation)}
         />
       )}
@@ -506,6 +554,8 @@ export default function RideMap(props: Props) {
             route?.dropoff.horizon_minutes,
           )}
           outcome={props.outcomes?.ours.find((o) => o.phase === "return")}
+          warn={props.warnings?.return}
+          side={sideAt(returnStation)}
           onClick={click(returnStation)}
         />
       )}
@@ -514,9 +564,25 @@ export default function RideMap(props: Props) {
           key={o.phase + s.id}
           s={s}
           outcome={o}
+          who={props.outcomes?.against ?? "b1"}
+          side={sideAt(s)}
           at={b && samePlace(s, b) ? "Destination" : a && samePlace(s, a) ? "Start" : undefined}
         />
       ))}
+      {props.selectedStation && props.stationDetails && (
+        <Popup
+          key={props.selectedStation.id}
+          position={[props.selectedStation.lat, props.selectedStation.lon]}
+          closeButton={false}
+          closeOnClick={false}
+          autoClose={false}
+          minWidth={260}
+          maxWidth={320}
+          className="station-popup"
+        >
+          {props.stationDetails}
+        </Popup>
+      )}
     </MapContainer>
   );
 }

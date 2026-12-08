@@ -27,11 +27,7 @@ REQUEST_MODES = ("grid", "trips")
 
 
 def default_scores(data_root, split):
-    """Where build_forward_predictions.py (train) and train_forecaster.py (tune) write.
-
-    Test scores must come from the final forecaster, whose calibrator is refit
-    on the calibration split; nothing writes that file yet.
-    """
+    """Paths for forward training, tune, and separately calibrated test scores."""
     models = Path(data_root) / "models"
     return {
         "train": models / "forecaster_v0_m3/forward_train_predictions.parquet",
@@ -168,7 +164,9 @@ def grid_requests(split, trips, index, grid0, K, window, scale, seed):
         counts = rng.poisson(scale * rate[:, int(weekday >= 5), hour] * STEP / 3600)
         for o in np.flatnonzero(counts):
             for d in rng.choice(len(index), counts[o], p=share[o]):
-                requests.append(Request(int(o), int(d), int(t) + STEP, int(day), version))
+                requests.append(
+                    Request(int(o), int(d), int(t) + STEP, int(day), version)
+                )
     return requests
 
 
@@ -312,9 +310,20 @@ def load_replay(
     )
 
     probe = Replay(stations, coords, grid0, decision[:, :1], outcome[:, :1], {}, [])
+    # Grid demand always comes from training trips. A tune run never reads
+    # completed trips from the calibration or test split into the request set.
+    trip_split = "train" if requests == "grid" else split
+    trip_columns = ["start_station_id", "end_station_id", "request_time", "split"]
+    if requests == "trips":
+        trip_columns.append("replay_15min_request_retained")
+    trip_table = pq.read_table(
+        table / "mapped_app32_requests.parquet",
+        columns=trip_columns,
+        filters=[("split", "=", trip_split)],
+    )
     trips = [
         r
-        for r in pq.read_table(table / "mapped_app32_requests.parquet").to_pylist()
+        for r in trip_table.to_pylist()
         if r["start_station_id"] in index and r["end_station_id"] in index
     ]
     if requests == "grid":

@@ -1,10 +1,15 @@
 import { BrainCircuit, Footprints, Info } from "lucide-react";
 import type { Plan, Route } from "./api";
+import { rlFallbackText } from "./messages";
 
-export const WALK_CHOICES = [5, 10, 15];
+const METHOD_NAMES: Record<string, string> = {
+  B1: "current counts",
+  B2: "usual patterns",
+  B3: "our forecast",
+};
+export const WALK_CHOICES = [5, 10, 15, 20];
 const RISKY = 0.8;
-const pct = (p: number) =>
-  Math.min(Math.round(p * 100), p < 1 ? 99 : 100) + "%";
+const pct = (p: number) => Math.min(Math.round(p * 100), 99) + "%";
 const weakest = (r: Route) =>
   Math.min(r.pickup?.probability ?? 1, r.dropoff.probability);
 
@@ -20,6 +25,7 @@ export function widerIsBetter(current: Plan, wider: Plan) {
   if (current.status !== "ok" || !current.primary) return true;
   return (
     weakest(wider.primary) - weakest(current.primary) >= 0.05 ||
+    wider.primary.total_minutes <= current.primary.total_minutes - 3 ||
     (current.backups.length === 0 && wider.backups.length > 0)
   );
 }
@@ -32,7 +38,14 @@ export function nextWalk(walk: number) {
 export function widerReason(current: Plan, wider: Plan) {
   const a = current.status === "ok" ? current.primary : null;
   if (!a) return "possible" as const;
-  return weakest(wider.primary!) - weakest(a) >= 0.05
+  const b = wider.primary!;
+  // Keep the upstream explanation of which end improves, plus the local time-saving option.
+  if (weakest(a) < RISKY && weakest(b) >= RISKY)
+    return (a.pickup?.probability ?? 1) <= a.dropoff.probability
+      ? ("bike" as const)
+      : ("dock" as const);
+  if (b.total_minutes <= a.total_minutes - 3) return "faster" as const;
+  return weakest(b) - weakest(a) >= 0.05
     ? ("safer" as const)
     : ("backup" as const);
 }
@@ -59,16 +72,19 @@ export function widerRows(current: Plan, wider: Plan) {
       `${wider.backups.length} alternative${wider.backups.length > 1 ? "s" : ""} instead of ${a ? current.backups.length : 0}`,
     );
   rows.push(
-    `${extra(b).toFixed(1)} min total walking` +
-      (a ? ` (now ${extra(a).toFixed(1)})` : ""),
+    `${Math.round(extra(b))} min total walking` +
+      (a ? ` (now ${Math.round(extra(a))})` : ""),
   );
   return rows;
 }
 
 const REASON_TEXT = {
   possible: "makes this trip possible",
+  bike: "gets you a bike",
+  dock: "gets you a dock",
   safer: "is a safer bet",
   backup: "adds a backup option",
+  faster: "saves at least 3 minutes overall",
 };
 
 /**
@@ -113,14 +129,26 @@ export function WalkChoice({
           min
         </span>
       </div>
-      {wider && reason && (
-        <button
-          type="button"
-          className="walk-choice-hint"
-          onClick={() => onChange(wider.walk)}
-        >
-          A {wider.walk}-min walk {REASON_TEXT[reason]}
-        </button>
+      {wider && current && reason && (
+        <div className="walk-comparison">
+          <button
+            type="button"
+            className="walk-choice-hint"
+            onClick={() => onChange(wider.walk)}
+          >
+            Allow {wider.walk} min per end: {REASON_TEXT[reason]}
+          </button>
+          <ul>
+            {widerRows(current, wider.plan).map((row) => (
+              <li key={row}>{row}</li>
+            ))}
+          </ul>
+          <p>
+            {wider.plan.primary?.total_minutes} min trip · pickup walk{" "}
+            {wider.plan.primary?.pickup?.walk_minutes ?? 0} min · return walk{" "}
+            {wider.plan.primary?.dropoff.walk_minutes} min
+          </p>
+        </div>
       )}
     </div>
   );
@@ -134,10 +162,9 @@ export function MethodNotice({ plan, walk }: { plan: Plan; walk: number }) {
       <div className="method-notice rl">
         <BrainCircuit size={14} />
         <span>
-          RL policy chose the{" "}
+          The AI policy chose the{" "}
           {plan.actual_method === "RL_wait+B3_provisional" ? "wait" : "pickup"}{" "}
-          for your {walk}-min walking limit. One policy adapts to 5, 10 or 15
-          min.
+          for a {walk}-min walk.
         </span>
       </div>
     );
@@ -147,8 +174,9 @@ export function MethodNotice({ plan, walk }: { plan: Plan; walk: number }) {
     <div className="method-notice fallback">
       <Info size={14} />
       <span>
-        Planned with {plan.actual_method} instead of RL.
-        {reason ? " " + reason.replace(/^RL unavailable; using \w+: /, "") : ""}
+        Planned with {METHOD_NAMES[plan.actual_method] ?? plan.actual_method}{" "}
+        instead of the AI policy.
+        {reason ? " " + rlFallbackText(reason) : ""}
       </span>
     </div>
   );

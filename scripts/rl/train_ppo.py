@@ -5,14 +5,15 @@ evaluate.py --rl-model; test only once, with --final and frozen settings.
 """
 
 import argparse
+from importlib.metadata import version
 import json
 import time
 from pathlib import Path
 
 from replay_env import (
-    CONDITIONED_OBS_SIZE,
+    CANDIDATE_LIMITS,
     LAM_SCALE,
-    OBS_SIZE,
+    SLOTS,
     WALK_SCALE,
     ReplayEnv,
 )
@@ -48,6 +49,7 @@ def train(
     lam_choices=LAM_CHOICES,
     walk_choices=WALK_CHOICES,
     f=0.0,
+    candidate_limit=SLOTS,
 ):
     """Fixed (lam, walk_limit), or with `conditioned` one policy sampling both per episode."""
     from sb3_contrib import MaskablePPO
@@ -63,6 +65,7 @@ def train(
         lam_choices=lam_choices if conditioned else None,
         walk_choices=walk_choices if conditioned else None,
         f=f,
+        candidate_limit=candidate_limit,
     )
     model = MaskablePPO(
         "MlpPolicy", env, seed=seed, verbose=0, device="cpu", **PPO_SETTINGS
@@ -93,11 +96,16 @@ def train(
                     else {}
                 ),
                 seed=seed,
-                observation_size=CONDITIONED_OBS_SIZE if conditioned else OBS_SIZE,
+                candidate_limit=env.candidate_limit,
+                observation_size=env.observation_space.shape[0],
                 training_requests=len(replay.requests),
                 versions=sorted({q.version for q in replay.requests}),
                 **(provenance or {}),
                 ppo=PPO_SETTINGS,
+                runtime_versions={
+                    package: version(package)
+                    for package in ("torch", "stable-baselines3", "sb3-contrib")
+                },
                 seconds=round(time.time() - started, 1),
             ),
             indent=2,
@@ -139,9 +147,15 @@ def main():
     p.add_argument("--mu", type=float, default=0.01)
     p.add_argument("--c", type=float, default=0.5)
     p.add_argument(
-        "--f", type=float, default=0.0, help="penalty per failed attempt (0 = M3 reward)"
+        "--f",
+        type=float,
+        default=0.0,
+        help="penalty per failed attempt (0 = M3 reward)",
     )
     p.add_argument("--walk-limit", type=float, default=10)
+    p.add_argument(
+        "--candidate-limit", type=int, choices=CANDIDATE_LIMITS, default=SLOTS
+    )
     p.add_argument("--seed", type=int, default=0)
     p.add_argument(
         "--conditioned",
@@ -163,9 +177,10 @@ def main():
         a.demand_scale,
         a.request_seed,
     )
-    out = a.out or a.data_root / (
-        "models/rl_conditioned/ppo.zip" if a.conditioned else "models/rl_dev/ppo.zip"
-    )
+    model_dir = "rl_conditioned" if a.conditioned else "rl_dev"
+    if a.candidate_limit != SLOTS:
+        model_dir += f"_k{a.candidate_limit}"
+    out = a.out or a.data_root / "models" / model_dir / "ppo.zip"
     train(
         replay,
         out,
@@ -180,6 +195,7 @@ def main():
         lam_choices=a.lam_choices,
         walk_choices=a.walk_choices,
         f=a.f,
+        candidate_limit=a.candidate_limit,
     )
     print(
         json.dumps(dict(out=str(out), training_requests=len(replay.requests)), indent=2)

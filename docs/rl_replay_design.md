@@ -18,7 +18,7 @@ The environment reuses the audited tables instead of re-reading raw snapshots.
 Forecaster probabilities come from models that never saw the scored week:
 
 - training weeks 2 to 9: forward-chaining (`make forward`), week *w* is scored by a model fitted on rows whose target time is before week *w*−1, early-stopped and provisionally calibrated on week *w*−1. Weeks 0 and 1 have no scores and are not used for policy training.
-- tune: the calibrated `LGBM` columns of `tune_predictions.parquet` from `make train` (provisional calibration on the last 14 training days). Test: the final forecaster only, with its calibrator refit on the calibration split; nothing writes `forecaster_final/predictions_test.parquet` yet, so `make rl-eval-final` cannot run.
+- Tune uses the calibrated columns of `tune_predictions.parquet` from `make train` or `score_replay.py --split tune`. Test uses the same frozen boosters with sigmoid calibrators fit on the separate calibration split. `score_replay.py --split test` exports `forecaster_final/predictions_test.parquet` from test features.
 
 B2 and ride times follow the same rule: `train_week_k` versions for training weeks, held-out versions for tune and later.
 
@@ -32,10 +32,9 @@ Each request is an origin station, a destination station and a checkout time *T*
 On tune, the origin is empty at the first pickup horizon for 18.3% of grid requests and 3.4% of trip requests.
 
 - First decision time *q0*: the last 10-minute grid point (phase 360 s) at least 10 minutes before *T*.
-- Pickup candidates: the origin station plus stations within **10 minutes** of extra walking (straight line at 1.3 m/s), nearest first, at most 3. The proposal's product default is 5 minutes; with only 15 of 32 stations having any alternative within 5 minutes, replay uses 10 minutes and reports say so.
-- Return candidates: the destination station plus stations within 10 minutes' walk of it, at most 3.
+- Pickup candidates are the origin station plus stations within **10 minutes** of extra walking (straight line at 1.3 m/s), nearest first. Return candidates use the same rule around the destination. Each end defaults to 3 candidates in the offline evaluator, with a 5-candidate option.
 - Arrival horizon for a pickup slot: walking time rounded up to 10 minutes, at least 10. For a return slot: ride time from the pickup station, rounded up, at least 10. Ride time is the training median (≥20 trips) else 1.3 × haversine / 4 m/s.
-- Actions: `0..2` choose slot, `3` wait 10 minutes. Waiting is allowed only in the pickup phase, at most twice.
+- For `k` candidates, actions `0` through `k−1` choose a slot and action `k` waits 10 minutes. Waiting is allowed only in the pickup phase, at most twice.
 - After a failed pickup the rider stands at the failed station; remaining candidates are re-measured from there. After a failed return the rider rides on to a remaining return candidate.
 - Mask: empty slot, station already tried, horizon above 60 minutes, decision row (or its forecaster score) missing, or a third wait.
 - The trip fails (`−c`) once every candidate of the current phase has been tried. If actions are all masked before that, or a chosen action's outcome row is missing, the episode ends as unobservable with no failure penalty; evaluation reports the count per policy.
@@ -47,11 +46,35 @@ Reward: `+1` for a completed pickup and return, `−λ` per extra walking minute
 ## Policies
 
 - **Greedy family** (one rule, three probability sources): score each valid slot by its expected one-step reward `1 − (1 + c)·p_fail − λ·walk`; score waiting by the best slot's value with `p_fail` at horizon + 10, minus `μ·10`; take the best. B1 uses hard current emptiness (so waiting never helps), B2 uses historical rates, B3 uses the calibrated forecaster.
-- **RL**: MaskablePPO (sb3-contrib) on a 31-number observation: per slot (valid, walk, horizon, current count share, currently empty, forecaster p_fail at horizon and at horizon + 10, B2 p_fail, tried) plus phase, waits used, minutes elapsed, failures so far.
+- **RL** uses MaskablePPO (sb3-contrib). The observation has nine numbers per slot (valid, walk, horizon, current count share, currently empty, forecaster p_fail at horizon and at horizon + 10, B2 p_fail, tried) plus phase, waits used, minutes elapsed and failures so far. Three- and five-candidate checkpoints have different observation and action spaces.
 
 ## Evaluation
 
 All policies run the same tune requests with the same λ, μ, c. Report trip success, pickup and return failure, failed attempts, extra walk (mean, median, p90), waiting, mean reward, and unobservable episodes. Paired differences (RL − B3, RL − B1, B3 − B1, B3 − B2) on success, reward, walk and wait use requests observed under both policies, with Chicago-day bootstrap intervals; `comparisons.csv` lists the number of days, because an interval over a handful of days means little. Test is used once, with frozen settings (`make rl-eval-final`).
+
+### July candidate study and August final evaluation
+
+Set `DATA_ROOT` to the complete external audit package, including mapped requests, feature and label partitions, B2 rates, and the M3 forecaster under `models/forecaster_v0_m3`. Use the July tune split for the candidate study, the separate calibration split to fit sigmoids, and August 9–29 (Chicago time) for the final comparison.
+
+```sh
+# Generate July scores if tune_predictions.parquet is absent.
+python scripts/model/score_replay.py --data-root "$DATA_ROOT" --split tune
+python scripts/rl/evaluate.py --data-root "$DATA_ROOT" --compare-candidates
+```
+
+The B3 study holds requests, scoring, and the walking limit constant. `reports/rl_eval/candidate_limits/` contains the two summaries, the paired `5 − 3` effects, a comparison limited to requests that can gain a candidate at either endpoint, and the selected limit. The rule chooses 5 when the lower bound of the paired success improvement is positive across at least two observed days and paired mean reward is at least as high. With paired outcomes and weaker evidence, it keeps 3.
+
+Choose one trusted PPO checkpoint whose candidate limit and reward settings match the study. The original fixed three-candidate PPO matches the default study settings. If the study chooses 5, run `make forward` if needed and train with `scripts/rl/train_ppo.py --data-root "$DATA_ROOT" --candidate-limit 5`. For a study with custom settings, pass the same walk limit and reward weights when training.
+
+```sh
+python scripts/rl/evaluate.py --data-root "$DATA_ROOT" \
+  --freeze-from reports/rl_eval/candidate_limits/run_manifest.json \
+  --rl-model "$PPO_MODEL"
+python scripts/model/score_replay.py --data-root "$DATA_ROOT" --split test
+make rl-eval-final DATA_ROOT="$DATA_ROOT"
+```
+
+Freezing records the July settings, checkpoint and forecaster hashes in `models/forecaster_final/evaluation_config.json`. Prediction generation reads calibration labels and test features. The final evaluator validates the frozen inputs and score provenance before loading test labels, then writes the four policies' results to `reports/rl_eval/test/`. Keep forecast scoring and PPO evaluation in separate processes.
 
 ### λ sweep
 
