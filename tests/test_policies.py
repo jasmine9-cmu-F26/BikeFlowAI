@@ -1,16 +1,26 @@
 """Greedy B1/B2/B3 policies and the replay evaluator."""
 
 from pathlib import Path
-import sys, unittest
+from types import SimpleNamespace
+import json
+import sys, tempfile, unittest
 import numpy as np
 
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / "scripts/rl"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_replay_env import A, B, G0, make_replay
-from replay_env import B2_BIKE, P_BIKE, ReplayEnv, Request
+from replay_env import B2_BIKE, P_BIKE, Replay, ReplayEnv, Request
 from policies import greedy
-from evaluate import compare, evaluate, summarize
+from evaluate import (
+    apply_frozen_settings,
+    candidate_study,
+    compare,
+    evaluate,
+    freeze_evaluation,
+    sha256,
+    summarize,
+)
 
 K2 = 2  # grid index of the first decision
 
@@ -109,6 +119,110 @@ class EvaluatorTests(unittest.TestCase):
         self.assertEqual(result["paired_requests"], 1)
         self.assertEqual(result["days"], 1)
         self.assertAlmostEqual(result["difference"], 0.0, places=6)
+
+    def test_candidate_study_can_select_five_on_paired_requests(self):
+        replay = Replay(
+            list("ABCDE"),
+            np.array([[41.88, -87.63 + 0.001 * i] for i in range(5)]),
+            G0,
+            np.repeat(self.replay.decision[:1], 5, axis=0),
+            np.zeros((5, 30, 6, 2), np.float32),
+            {"v": np.full((5, 5), 600)},
+            self.replay.requests,
+        )
+        replay.decision[:3, :, :, P_BIKE] = 1
+        replay.decision[3:, :, :, P_BIKE] = 0
+        replay.outcome[:3, :, :, 0] = 1
+
+        five = ReplayEnv(replay, candidate_limit=5)
+        obs, _ = five.reset(options={"request": 0})
+        self.assertEqual(obs.shape, (49,))
+        self.assertEqual(five.action_space.n, 6)
+        self.assertEqual(five.wait_action, 5)
+        five.step(3)
+        self.assertEqual(five.phase, "return")
+        self.assertEqual(len(five.candidates), 5)
+        self.assertFalse(five.action_masks()[five.wait_action])
+
+        args = SimpleNamespace(
+            lam=0.02, mu=0.01, c=0.5, f=0, walk_limit=10, bootstrap=20, seed=0
+        )
+        manifest = {"split": "tune", "test_opened": False}
+        with tempfile.TemporaryDirectory() as tmp:
+            rows, results = candidate_study(replay, args, Path(tmp), manifest)
+            self.assertTrue((Path(tmp) / "expanded_comparisons.csv").is_file())
+        self.assertEqual(manifest["selected_candidate_limit"], 5)
+        self.assertEqual(manifest["expanded_request_count"], 2)
+        self.assertEqual(results[0]["paired_requests"], 2)
+        self.assertEqual(results[0]["difference"], 1)
+        self.assertEqual(
+            [r["outcome"] for r in rows], ["failure", "failure", "success", "success"]
+        )
+
+    def test_freeze_rejects_wrong_candidate_count_and_final_rejects_changed_inputs(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            contract = root / "data/manifests/chicago/final_pipeline_contract.json"
+            contract.parent.mkdir(parents=True)
+            contract.write_text("{}")
+            forecaster = root / "models/forecaster_v0_m3/manifest.json"
+            forecaster.parent.mkdir(parents=True)
+            forecaster.write_text("{}")
+            ppo = root / "ppo.zip"
+            ppo.write_bytes(b"checkpoint for hash validation")
+            model_meta = dict(lam=0.02, mu=0.01, c=0.5, walk_limit_minutes=10)
+            ppo.with_suffix(".json").write_text(json.dumps(model_meta))
+            study = root / "july.json"
+            study.write_text(
+                json.dumps(
+                    dict(
+                        model_meta,
+                        split="tune",
+                        test_opened=False,
+                        experiment="candidate_limit",
+                        selected_candidate_limit=5,
+                        requests="grid",
+                        demand_scale=5,
+                        request_seed=42,
+                        bootstrap=20,
+                        seed=0,
+                        f=0,
+                    )
+                )
+            )
+            config_path = root / "frozen.json"
+            args = SimpleNamespace(
+                data_root=root, project_root=root, freeze_from=study, rl_model=[ppo]
+            )
+            with self.assertRaisesRegex(ValueError, "5-station"):
+                freeze_evaluation(args, config_path)
+            ppo.with_suffix(".json").write_text(
+                json.dumps(dict(model_meta, candidate_limit=5))
+            )
+            freeze_evaluation(args, config_path)
+
+            scores = root / "test.parquet"
+            scores.write_bytes(b"scores for hash validation")
+            scores.with_suffix(".json").write_text(
+                json.dumps(
+                    dict(
+                        split="test",
+                        scores_sha256=sha256(scores),
+                        frozen_config_sha256=sha256(config_path),
+                    )
+                )
+            )
+            args.scores = scores
+            apply_frozen_settings(args, config_path)
+            self.assertEqual(
+                (args.candidate_limit, args.request_seed, args.rl_model),
+                (5, 42, [ppo.resolve()]),
+            )
+            scores.write_bytes(b"changed predictions")
+            with self.assertRaisesRegex(ValueError, "scores do not match"):
+                apply_frozen_settings(args, config_path)
 
 
 if __name__ == "__main__":

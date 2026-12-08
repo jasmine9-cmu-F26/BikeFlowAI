@@ -21,7 +21,7 @@ help:
 	@echo "make replay-demo    - print replay forecasts at one historical time"
 	@echo "make rl-train       - MaskablePPO on the training-week replay (needs scripts/rl/requirements-ppo.txt)"
 	@echo "make rl-eval        - B1/B2/B3 greedy and RL on identical tune requests -> reports/rl_eval/tune"
-	@echo "make rl-eval-final  - frozen settings only: same comparison on test, once (needs final test scores)"
+	@echo "make rl-eval-final  - B1/B2/B3/RL on the test split with frozen settings and final scores"
 	@echo "make rl-sweep       - retrain PPO and rerun B1/B2/B3 per walking penalty -> reports/rl_eval/lambda_sweep"
 	@echo "make rl-train-conditioned - one PPO per seed for every lambda / walking limit (3 seeds)"
 	@echo "make rl-eval-conditioned  - conditioned PPO vs B1/B2/B3 per walk limit x lambda -> reports/rl_eval/conditioned"
@@ -73,7 +73,7 @@ rl-eval:
 	"$(PYTHON)" scripts/rl/evaluate.py --data-root "$(DATA_ROOT)" --rl-model "$(RL_MODEL)"
 
 rl-eval-final:
-	"$(PYTHON)" scripts/rl/evaluate.py --data-root "$(DATA_ROOT)" --rl-model "$(RL_MODEL)" --final
+	"$(PYTHON)" scripts/rl/evaluate.py --data-root "$(DATA_ROOT)" --final
 
 rl-sweep:
 	"$(PYTHON)" scripts/rl/sweep.py --data-root "$(DATA_ROOT)" --steps $(RL_STEPS)

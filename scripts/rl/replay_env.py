@@ -17,6 +17,7 @@ HORIZONS = (10, 20, 30, 40, 50, 60)
 WALK_SPEED = 1.3  # m/s, straight line
 SLOTS = 3
 WAIT = SLOTS  # action index
+CANDIDATE_LIMITS = (SLOTS, 5)
 MAX_WAITS = 2
 SLOT_FEATURES = 9
 OBS_SIZE = SLOTS * SLOT_FEATURES + 4
@@ -105,6 +106,7 @@ class ReplayEnv(gym.Env):
         lam_choices=None,
         walk_choices=None,
         f=0.0,
+        candidate_limit=SLOTS,
     ):
         """`conditioned` appends (lam, walk_limit) to the observation. With
         `lam_choices` / `walk_choices`, each reset samples them uniformly
@@ -121,12 +123,17 @@ class ReplayEnv(gym.Env):
         )
         if (lam_choices or walk_choices) and not conditioned:
             raise ValueError("sampled lam / walk limit requires conditioned=True")
+        if candidate_limit not in CANDIDATE_LIMITS:
+            raise ValueError(f"candidate_limit must be one of {CANDIDATE_LIMITS}")
+        self.candidate_limit = candidate_limit
+        self.wait_action = candidate_limit
+        self.slot_feature_end = candidate_limit * SLOT_FEATURES
         self.conditioned = conditioned
         self.lam_choices = tuple(lam_choices) if lam_choices else None
         self.walk_choices = tuple(walk_choices) if walk_choices else None
-        size = CONDITIONED_OBS_SIZE if conditioned else OBS_SIZE
+        size = self.slot_feature_end + 4 + (CONDITION_FEATURES if conditioned else 0)
         self.observation_space = gym.spaces.Box(-1.0, 10.0, (size,), np.float32)
-        self.action_space = gym.spaces.Discrete(SLOTS + 1)
+        self.action_space = gym.spaces.Discrete(candidate_limit + 1)
         self._rng = np.random.default_rng(seed)
 
     # ----- episode state -----
@@ -144,7 +151,9 @@ class ReplayEnv(gym.Env):
             self.walk_limit = float(self._rng.choice(self.walk_choices))
         self.t0 = self.t = first_decision_time(self.replay, self.request.time)
         self.phase, self.here = "pickup", self.request.origin
-        self.candidates = self.replay.nearby(self.request.origin, self.walk_limit)
+        self.candidates = self.replay.nearby(
+            self.request.origin, self.walk_limit, self.candidate_limit
+        )
         self.tried, self.waits, self.failures = set(), 0, 0
         self.return_failures = 0  # arrived at a full dock (included in failures)
         self.walk_minutes = self.wait_minutes = self.total = 0.0
@@ -160,7 +169,7 @@ class ReplayEnv(gym.Env):
         """Decision-view description of each slot; never reads outcomes."""
         bikes_or_docks, p_col, b2_col, _ = PHASE_FIELDS[self.phase]
         out = []
-        for j in range(SLOTS):
+        for j in range(self.candidate_limit):
             slot = dict(exists=j < len(self.candidates), valid=False)
             if slot["exists"]:
                 s = self.candidates[j]
@@ -237,14 +246,15 @@ class ReplayEnv(gym.Env):
                 p_next,
                 b2,
             ]
-        obs[OBS_SIZE - 4 : OBS_SIZE] = [
+        common_end = self.slot_feature_end + 4
+        obs[self.slot_feature_end : common_end] = [
             float(self.phase == "return"),
             self.waits / MAX_WAITS,
             (self.t - self.t0) / 3600,
-            self.failures / 3,
+            self.failures / self.candidate_limit,
         ]
         if self.conditioned:
-            obs[OBS_SIZE:] = [self.lam / LAM_SCALE, self.walk_limit / WALK_SCALE]
+            obs[common_end:] = [self.lam / LAM_SCALE, self.walk_limit / WALK_SCALE]
         return obs
 
     # ----- transitions -----
@@ -274,7 +284,7 @@ class ReplayEnv(gym.Env):
         action = int(action)
         if not self.action_masks()[action]:
             return self._finish(-self.c, "invalid")
-        if action == WAIT:
+        if action == self.wait_action:
             self.waits += 1
             self.wait_minutes += STEP / 60
             self.t += STEP
@@ -298,7 +308,9 @@ class ReplayEnv(gym.Env):
             return self._continue(reward - self.f)
         if self.phase == "pickup":
             self.phase, self.tried = "return", set()
-            self.candidates = self.replay.nearby(self.request.dest, self.walk_limit)
+            self.candidates = self.replay.nearby(
+                self.request.dest, self.walk_limit, self.candidate_limit
+            )
             return self._continue(reward)
         self.walk_minutes += slot["walk_minutes"]
         reward += 1.0 - self.lam * slot["walk_minutes"]

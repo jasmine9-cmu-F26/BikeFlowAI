@@ -1,5 +1,6 @@
 """Synthetic forecaster, baseline, metric and serving-fallback regressions (offline, no real data)."""
 from pathlib import Path
+import json
 import shutil
 import sys
 import tempfile
@@ -162,6 +163,38 @@ class ForecasterTests(unittest.TestCase):
         out = ForecasterService(self.tmp / 'model', rates_table()).predict(stale)
         self.assertTrue(out['p_bike_available'].isna().all())
         self.assertEqual(set(out['method']), {'suppressed_stale_input'})
+
+    def test_final_score_export_calibrates_separately_without_test_labels(self):
+        from bikeflow_model.data import LABEL_KEEP
+        from bikeflow_model.forecaster import sha256
+        from score_replay import score_replay
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            table = root / 'processed/final_pipeline_v1'
+            (table / 'features').mkdir(parents=True)
+            (table / 'labels').mkdir()
+            model = self.tmp / 'model/manifest.json'
+            config = root / 'frozen.json'
+            config.write_text(json.dumps(dict(
+                split='test', forecaster_manifest=str(model), forecaster_manifest_sha256=sha256(model),
+            )))
+            for split, part in [('calibration', self.inner), ('test', self.held)]:
+                part.assign(split=split).drop(columns=LABEL_KEEP[1:]).to_parquet(
+                    table / f'features/stations_{split}.parquet', index=False,
+                )
+            self.inner[LABEL_KEEP].to_parquet(table / 'labels/stations_calibration.parquet', index=False)
+
+            # An unreadable test-label partition proves export does not read it.
+            (table / 'labels/stations_test.parquet').write_text('invalid parquet')
+            out, meta = score_replay(root, 'test', frozen_config=config)
+            predictions = pd.read_parquet(out)
+            self.assertEqual(set(predictions['row_id']), set(self.held['row_id']))
+            self.assertEqual(meta['frozen_config_sha256'], sha256(config))
+            self.assertEqual(meta['calibration_split'], 'calibration')
+            for target in ('bike', 'dock'):
+                self.assertEqual(meta['calibrators'][target]['rows'], len(self.inner))
+                self.assertTrue(predictions[f'p_{target}_unavailable'].between(0, 1).all())
 
     def test_no_artifacts_reports_unavailable(self):
         from bikeflow_model.forecaster import ForecasterService
