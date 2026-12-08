@@ -278,7 +278,7 @@ export default function App() {
   const [routeOrigin, setRouteOrigin] = useState<Endpoint>(origin);
   const [routeDestination, setRouteDestination] =
     useState<Endpoint>(destination);
-  const [revealed, setRevealed] = useState<{
+  const [revealResult, setRevealResult] = useState<{
     route: Route;
     b1Route: Route | null;
     compared: boolean;
@@ -289,6 +289,8 @@ export default function App() {
     warning: string;
   } | null>(null);
   const [revealing, setRevealing] = useState(false);
+  const [revealError, setRevealError] = useState("");
+  const revealRequestRef = useRef<AbortController | null>(null);
   const [layer, setLayer] = useState<MapLayer>("bike");
   const [story, setStory] = useState("");
   const [guide, setGuide] = useState(false);
@@ -347,7 +349,7 @@ export default function App() {
   useEffect(() => () => auto.cancel(), [auto]);
   useEffect(() => {
     // Facts about the old plan stop being true as soon as the trip changes.
-    setRevealed(null);
+    resetReveal();
     setBaseline(null);
     setWider(null);
     requestRef.current?.abort();
@@ -378,8 +380,13 @@ export default function App() {
     scenario,
     reload,
   ]);
-  useEffect(() => setRevealed(null), [shownRoute]);
-  useEffect(() => () => requestRef.current?.abort(), []);
+  useEffect(
+    () => () => {
+      requestRef.current?.abort();
+      revealRequestRef.current?.abort();
+    },
+    [],
+  );
   // Plan once new inputs (a story, a longer walk) are applied, after the reset effect above.
   useEffect(() => {
     if (!pendingRun) return;
@@ -413,11 +420,9 @@ export default function App() {
     setLoading(false);
     setError("");
     setPlan(null);
-    setShownRoute(null);
-    setSelectedAlternativeIndex(null);
+    showRoute(null);
     setFailed([]);
     setChange(null);
-    setRevealed(null);
     setBaseline(null);
     setWider(null);
     setRouteOrigin(origin);
@@ -441,7 +446,9 @@ export default function App() {
     stations.find((s) => s.id === id)?.name ?? id;
   const stations = snap?.stations.length ? snap.stations : registry;
   // The check's answer: one verdict on the route on screen, the other as a note.
+  const revealed = revealResult?.route === shownRoute ? revealResult : null;
   const check = revealed ? checkResult(revealed, stationName, walk) : null;
+  const visibleError = error || revealError;
   const body = (): Request => {
     const now = mode === "live" ? new Date() : new Date(historical(when));
     return {
@@ -468,7 +475,7 @@ export default function App() {
     setDidPlan(true);
     setFailed([]);
     setChange(null);
-    setRevealed(null);
+    resetReveal();
     setBaseline(null);
     setWider(null);
     try {
@@ -478,8 +485,7 @@ export default function App() {
       setRouteOrigin(origin);
       setRouteDestination(destination);
       setPlan(p);
-      setShownRoute(p.primary);
-      setSelectedAlternativeIndex(null);
+      showRoute(p.primary);
       // Check successive limits; a failed 10-minute search must not hide a 15-minute route.
       if (needsWiderWalk(p)) {
         for (let w = nextWalk(walk); w !== null; w = nextWalk(w)) {
@@ -499,8 +505,7 @@ export default function App() {
       if (!ctrl.signal.aborted) {
         setError((e as Error).message);
         setPlan(null);
-        setShownRoute(null);
-        setSelectedAlternativeIndex(null);
+        showRoute(null);
       }
     } finally {
       if (!ctrl.signal.aborted) setLoading(false);
@@ -536,8 +541,7 @@ export default function App() {
       const p = await api<Plan>("/replan", request, ctrl.signal);
       setChange(replanChange(shownRoute, phase, p));
       setPlan(p);
-      setShownRoute(p.primary);
-      setSelectedAlternativeIndex(null);
+      showRoute(p.primary);
       setRouteOrigin(station.id);
       setFailed(failedIds);
       const params = new URLSearchParams({
@@ -554,20 +558,44 @@ export default function App() {
       if (!ctrl.signal.aborted) setLoading(false);
     }
   }
+  function resetReveal() {
+    revealRequestRef.current?.abort();
+    revealRequestRef.current = null;
+    setRevealResult(null);
+    setRevealError("");
+    setRevealing(false);
+  }
+  function showRoute(
+    route: Route | null,
+    alternativeIndex: number | null = null,
+  ) {
+    resetReveal();
+    setShownRoute(route);
+    setSelectedAlternativeIndex(alternativeIndex);
+  }
   // One click: our trip and the current-count baseline (B1) checked together
   // against what the 2021 data recorded at each arrival.
   async function reveal() {
     if (!plan || !shownRoute) return;
     const route = shownRoute;
+    revealRequestRef.current?.abort();
+    const ctrl = new AbortController();
+    revealRequestRef.current = ctrl;
     setRevealing(true);
+    setRevealError("");
+    setError("");
     try {
-      setError("");
       // A picked alternative is checked against the recommended route: that is
       // the choice the rider just made. Otherwise against the counts-only app.
       const against: Against = route === plan.primary ? "b1" : "recommended";
       let b1Plan = baseline;
       if (against === "b1" && !b1Plan && plan.requested_method !== "B1") {
-        b1Plan = await api<Plan>("/plan", { ...body(), method: "B1" });
+        b1Plan = await api<Plan>(
+          "/plan",
+          { ...body(), method: "B1" },
+          ctrl.signal,
+        );
+        if (ctrl.signal.aborted) return;
         setBaseline(b1Plan);
       }
       const b1Route =
@@ -579,16 +607,18 @@ export default function App() {
       const batches = revealAttempts(route, b1Route);
       const fetchOutcomes = (attempts: typeof batches.ours) =>
         attempts.length
-          ? api<{ outcomes: Outcome[]; warning: string }>("/replay/reveal", {
-              historical_timestamp: plan.decision_time,
-              attempts,
-            })
+          ? api<{ outcomes: Outcome[]; warning: string }>(
+              "/replay/reveal",
+              { historical_timestamp: plan.decision_time, attempts },
+              ctrl.signal,
+            )
           : Promise.resolve({ outcomes: [], warning: "" });
       const [ours, b1] = await Promise.all([
         fetchOutcomes(batches.ours),
         fetchOutcomes(batches.b1),
       ]);
-      setRevealed({
+      if (ctrl.signal.aborted) return;
+      setRevealResult({
         route,
         b1Route,
         compared: against === "recommended" || plan.requested_method !== "B1",
@@ -598,9 +628,12 @@ export default function App() {
         b1: b1.outcomes,
       });
     } catch (e) {
-      setError((e as Error).message);
+      if (!ctrl.signal.aborted) setRevealError((e as Error).message);
     } finally {
-      setRevealing(false);
+      if (!ctrl.signal.aborted) {
+        revealRequestRef.current = null;
+        setRevealing(false);
+      }
     }
   }
   function endpointInput(
@@ -913,9 +946,7 @@ export default function App() {
               )
             }
             onBackground={() => setSelected(null)}
-            outcomes={
-              revealed && revealed.route === mapRoute ? revealed : undefined
-            }
+            outcomes={revealed ?? undefined}
             notes={notes}
             warnings={
               mapRoute && plan
@@ -1100,12 +1131,12 @@ export default function App() {
               </div>
             )}
           </section>
-          {error && (
+          {visibleError && (
             <div className="error-box" role="alert">
               <TriangleAlert size={18} />
               <div>
                 <strong>Let’s adjust that</strong>
-                <p>{errorText(error)}</p>
+                <p>{errorText(visibleError)}</p>
               </div>
             </div>
           )}
@@ -1155,10 +1186,8 @@ export default function App() {
                     choices={routeChoices(plan.primary, plan.backups, walk)}
                     selected={selectedAlternativeIndex}
                     onPick={(i) => {
-                      setSelectedAlternativeIndex(i);
-                      setShownRoute(
-                        i === null ? plan.primary : plan.backups[i],
-                      );
+                      if (i === selectedAlternativeIndex) return;
+                      showRoute(i === null ? plan.primary : plan.backups[i], i);
                     }}
                   />
                   {/* After a reported failure, the replan notice says why instead.
