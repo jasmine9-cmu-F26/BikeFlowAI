@@ -177,7 +177,6 @@ The app currently loads the development forecaster. Calibration and final-test d
 | `POST /plan` | Validated trip → primary, alternatives, times, probabilities, diagnostics |
 | `POST /replan` | Fresh request after a failed pickup/return; excludes failed stations |
 | `POST /replay/reveal` | Tune-only outcome lookup, separate from decisions |
-| `GET /demo/scenarios` | Synthetic scenario descriptions |
 
 Example request:
 
