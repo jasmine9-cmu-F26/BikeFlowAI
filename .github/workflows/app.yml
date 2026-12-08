@@ -37,7 +37,8 @@ jobs:
         shell: bash
         run: |
           base_url=http://127.0.0.1:10000
-          health=$(curl -fsS --max-time 5 --retry 30 --retry-connrefused --retry-delay 1 "$base_url/api/health")
+          health=$(curl -fsS --max-time 5 --retry 30 --retry-all-errors \
+            --retry-delay 1 --retry-max-time 45 "$base_url/api/health")
           jq -e '.status == "ready" and .replay_data_ready == true and .data_source == "bundled_m3_tune"' <<< "$health"
 
           page=$(curl -fsS --max-time 10 "$base_url/")
