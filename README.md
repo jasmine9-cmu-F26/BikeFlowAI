@@ -39,7 +39,7 @@ Remove-Item Env:BIKEFLOW_LIVE -ErrorAction SilentlyContinue
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\start_demo.ps1
 ```
 
-This invocation allows scripts for the launched PowerShell process without changing the permanent execution policy. It omits `-NoLive` and clears any Live-disable setting inherited from the current terminal. If the service is already running for warm-up, check health instead of starting it again. The launcher checks ports 3000 / 8000 and refuses duplicate startup.
+This invocation allows scripts for the launched PowerShell process without changing the permanent execution policy. It  clears any Live-disable setting inherited from the current terminal. If the service is already running for warm-up, check health instead of starting it again. The launcher checks ports 3000 / 8000 and refuses duplicate startup.
 
 **3. Demo URLs and health checks**
 
