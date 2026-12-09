@@ -12,6 +12,104 @@ The four planning methods have been compared on the held-out August 2021 weeks. 
 
 The repository now includes a **5.9 MB real demo bundle** (`artifacts/m3-demo-v4.zip`): calibrated LightGBM weights, B2 rates, PPO weights and 32-station tune replay features/labels. No separate dataset download or local data-path configuration is needed. After installing `backend/requirements-demo.txt` into `.venv` and running `npm ci` in `frontend`, run `./scripts/start_demo.ps1` on Windows; on macOS/Linux run `make demo-setup` once and then `make demo` (stop with `make demo-stop`). Open **http://127.0.0.1:3000**; a ready model selects Replay at **July 20, 2021, 08:06 Chicago time**. For PPO choose a station origin, departure at the replay clock and a 5, 10 or 15-minute walk limit (one [preference-conditioned policy](reports/rl_eval/conditioned/README.md) serves all three). The lighter `backend/requirements.txt` supports B1/B2/B3 without the optional PPO runtime. Docker Compose also includes the bundle; set `BIKEFLOW_INSTALL_PPO=true` in `.env` to include PPO in its image. See [startup and verification](docs/app_demo.md) and [bundle contents/provenance](artifacts/README.md).
 
+### Windows demo commands (Live + Replay + PPO)
+
+Run these commands in PowerShell. Install Python (the application has been checked with 3.12) and Node.js 22+ first. Model artifacts and Replay data are included; startup does not retrain models.
+
+**1. Install dependencies once**
+
+```powershell
+cd D:\DS\BikeFlow-demo\BikeFlowAI
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r backend/requirements-demo.txt
+Push-Location frontend
+npm.cmd ci
+Pop-Location
+```
+
+The full backend dependencies include PyTorch / PPO, so initial installation may take a while. Repeat installation when repository dependencies change.
+
+**2. Before each demo: show the revision and start with Live enabled**
+
+```powershell
+cd D:\DS\BikeFlow-demo\BikeFlowAI
+git log -1 --oneline
+git status --short
+Remove-Item Env:BIKEFLOW_LIVE -ErrorAction SilentlyContinue
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\start_demo.ps1
+```
+
+This invocation allows scripts for the launched PowerShell process without changing the permanent execution policy. It omits `-NoLive` and clears any Live-disable setting inherited from the current terminal. If the service is already running for warm-up, check health instead of starting it again. The launcher checks ports 3000 / 8000 and refuses duplicate startup.
+
+**3. Demo URLs and health checks**
+
+| Page | Local URL | Purpose |
+| --- | --- | --- |
+| Application | [http://127.0.0.1:3000](http://127.0.0.1:3000) | Starts in Replay; switch to Live in the UI for current station data |
+| Health | [http://127.0.0.1:8000/health](http://127.0.0.1:8000/health) | Check model, Replay, Live cache and PPO readiness |
+| Swagger API | [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) | Expand `POST /plan` and select Try it out / Execute |
+
+Alternatively, check from the terminal:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/health | ConvertTo-Json -Depth 6
+```
+
+Expect `status: ready`, `active_method: lightgbm_sigmoid`, `replay_data_ready: true` and `rl_ready: true`. For Live, check `live_enabled: true` and, after a successful fetch, `live_cache_ready: true`. The first fetch may take a moment; inspect `live_error` if it fails. Live data, maps and street directions require internet access. PPO has serving constraints; unsupported requests explicitly fall back to B3.
+
+**4. Demo: real RL fallback followed by a normal request**
+
+Paste this request into Swagger under `POST /plan`. Its 20-minute walking limit is outside the bundled conditioned policy's supported 5 / 10 / 15-minute limits:
+
+```json
+{
+  "mode": "replay",
+  "origin": "chicago:14",
+  "destination": "chicago:21",
+  "historical_timestamp": "2021-07-20T08:06:00-05:00",
+  "departure_time": "2021-07-20T08:06:00-05:00",
+  "walk_limit_minutes": 20,
+  "method": "RL"
+}
+```
+
+Check `requested_method: RL`, `actual_method: B3`, `status: ok` and `warnings`, and note the `request_id`. Then change `walk_limit_minutes` to `10` and `method` to `B3`, execute again and confirm that the normal request succeeds.
+
+**5. Inspect logs and match request IDs (in another PowerShell terminal)**
+
+```powershell
+cd D:\DS\BikeFlow-demo\BikeFlowAI
+# Recent backend logs: structured planning records and startup/error messages
+Get-Content .local/api.err.log -Tail 30
+
+# Follow logs continuously; Ctrl+C only stops following the log
+Get-Content .local/api.err.log -Tail 10 -Wait
+```
+
+Find the response's request ID in the log (replace the placeholder):
+
+```powershell
+Select-String -Path .local/api.err.log -SimpleMatch -Pattern 'PASTE_REQUEST_ID_HERE'
+```
+
+Logs include `requested_method`, `actual_method`, `status`, `model_version`, `data_age_seconds`, station `actions` and `latency_ms`. Complete the fallback and normal B3 requests before showing their matching records.
+
+For page or startup problems, also inspect backend and frontend output:
+
+```powershell
+Get-Content .local/api.out.log -Tail 30
+Get-Content .local/web.err.log -Tail 30
+Get-Content .local/web.out.log -Tail 30
+```
+
+**6. Stop and restart**
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\stop_demo.ps1
+```
+
+To restart, run the stop command followed by the startup commands in step 2. Check health again and submit a normal B3 request. The stop script manages only processes recorded by the launcher.
+
 | Source | Role |
 |---|---|
 | City of Chicago Divvy Bicycle Stations – Historical (`eq45-8inv`) | Primary historical training/labels and approximate replay observations |
