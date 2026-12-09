@@ -32,6 +32,7 @@ import {
 } from "./PlanNotices";
 import { routeOnMap } from "./routeOnMap";
 import RouteChoices from "./RouteChoices";
+import TripDirections, { useTripDirections } from "./TripDirections";
 import { errorText, noPlanText, warningText } from "./messages";
 import { debounced } from "./autoReplan";
 import {
@@ -245,17 +246,33 @@ export default function App() {
   const [wide, setWide] = useState(
     () => window.matchMedia("(min-width: 901px)").matches,
   );
+  const [phone, setPhone] = useState(
+    () => window.matchMedia("(max-width: 580px)").matches,
+  );
   useEffect(() => {
-    const query = window.matchMedia("(min-width: 901px)");
-    const onChange = () => setWide(query.matches);
-    query.addEventListener("change", onChange);
-    return () => query.removeEventListener("change", onChange);
+    const desktopQuery = window.matchMedia("(min-width: 901px)");
+    const phoneQuery = window.matchMedia("(max-width: 580px)");
+    const onDesktopChange = () => setWide(desktopQuery.matches);
+    const onPhoneChange = () => setPhone(phoneQuery.matches);
+    desktopQuery.addEventListener("change", onDesktopChange);
+    phoneQuery.addEventListener("change", onPhoneChange);
+    return () => {
+      desktopQuery.removeEventListener("change", onDesktopChange);
+      phoneQuery.removeEventListener("change", onPhoneChange);
+    };
   }, []);
+  const [previewEndpoints, setPreviewEndpoints] = useState(false);
   const [shownRoute, setShownRoute] = useState<Route | null>(null);
   const [selectedAlternativeIndex, setSelectedAlternativeIndex] = useState<
     number | null
   >(null);
-  const mapRoute = routeOnMap(plan, shownRoute);
+  const editingOnMap = phone && (previewEndpoints || selecting !== null);
+  const mapRoute = editingOnMap ? null : routeOnMap(plan, shownRoute);
+  const {
+    state: directions,
+    open: openDirections,
+    close: closeDirections,
+  } = useTripDirections();
   // Station details close like a map app's place panel: Esc or a click on the map.
   useEffect(() => {
     if (!selected && !settings) return;
@@ -350,6 +367,7 @@ export default function App() {
   useEffect(() => {
     // Facts about the old plan stop being true as soon as the trip changes.
     resetReveal();
+    closeDirections();
     setBaseline(null);
     setWider(null);
     requestRef.current?.abort();
@@ -476,6 +494,7 @@ export default function App() {
     setFailed([]);
     setChange(null);
     resetReveal();
+    closeDirections();
     setBaseline(null);
     setWider(null);
     try {
@@ -525,6 +544,7 @@ export default function App() {
     requestRef.current = ctrl;
     setLoading(true);
     setError("");
+    closeDirections();
     const request = {
       ...body(),
       origin: station.id,
@@ -570,6 +590,8 @@ export default function App() {
     alternativeIndex: number | null = null,
   ) {
     resetReveal();
+    closeDirections();
+    setPreviewEndpoints(false);
     setShownRoute(route);
     setSelectedAlternativeIndex(alternativeIndex);
   }
@@ -636,11 +658,16 @@ export default function App() {
       }
     }
   }
-  function endpointInput(
-    field: "origin" | "destination",
-    value: Endpoint,
-    set: (v: Endpoint) => void,
-  ) {
+  function showEndpointMap() {
+    if (phone) setPreviewEndpoints(true);
+  }
+  function chooseEndpoint(field: "origin" | "destination", value: Endpoint) {
+    if (field === "origin") setOrigin(value);
+    else setDestination(value);
+    setSelecting(null);
+    showEndpointMap();
+  }
+  function endpointInput(field: "origin" | "destination", value: Endpoint) {
     return (
       <div className="endpoint-field">
         <label htmlFor={field}>{field === "origin" ? "From" : "To"}</label>
@@ -651,7 +678,7 @@ export default function App() {
           <select
             id={field}
             value={typeof value === "string" ? value : "custom"}
-            onChange={(e) => set(e.target.value)}
+            onChange={(e) => chooseEndpoint(field, e.target.value)}
           >
             {typeof value !== "string" && (
               <option value="custom">
@@ -867,15 +894,21 @@ export default function App() {
             ageLimit={mode === "live" ? 300 : 900}
             walkLimit={walk}
             stations={snap?.stations || []}
+            endpointStations={phone ? registry : undefined}
             route={mapRoute}
-            frame={allRoutes.length ? allRoutes : undefined}
+            directions={
+              mapRoute && directions?.status === "ready"
+                ? directions.legs
+                : undefined
+            }
+            frame={!editingOnMap && allRoutes.length ? allRoutes : undefined}
             origin={mapRoute ? routeOrigin : origin}
             destination={mapRoute ? routeDestination : destination}
+            focusEndpoints={phone && !mapRoute}
+            animateEndpointChange={phone && previewEndpoints}
             selecting={selecting}
             onPick={(p) => {
-              if (selecting === "origin") setOrigin(p);
-              else setDestination(p);
-              setSelecting(null);
+              if (selecting) chooseEndpoint(selecting, p);
             }}
             onStation={setSelected}
             selectedStation={selected}
@@ -925,8 +958,7 @@ export default function App() {
                   <div className="station-actions">
                     <button
                       onClick={() => {
-                        setOrigin(selected.id);
-                        setSelecting(null);
+                        chooseEndpoint("origin", selected.id);
                         setSelected(null);
                       }}
                     >
@@ -934,8 +966,7 @@ export default function App() {
                     </button>
                     <button
                       onClick={() => {
-                        setDestination(selected.id);
-                        setSelecting(null);
+                        chooseEndpoint("destination", selected.id);
                         setSelected(null);
                       }}
                     >
@@ -946,7 +977,7 @@ export default function App() {
               )
             }
             onBackground={() => setSelected(null)}
-            outcomes={revealed ?? undefined}
+            outcomes={editingOnMap ? undefined : (revealed ?? undefined)}
             notes={notes}
             warnings={
               mapRoute && plan
@@ -1004,7 +1035,13 @@ export default function App() {
             </div>
           )}
         </section>
-        <div className="trip-column">
+        <div
+          className="trip-column"
+          role={phone ? "region" : undefined}
+          aria-label={phone ? "Trip planner" : undefined}
+          tabIndex={phone ? 0 : undefined}
+        >
+          {!didPlan && <h1 className="trip-heading">Where are you riding?</h1>}
           <section className="search-card" aria-label="Your trip">
             {didPlan && (
               <button
@@ -1016,13 +1053,10 @@ export default function App() {
               </button>
             )}
             {!didPlan && (
-              <>
-                <h1>Where are you riding?</h1>
-                <p className="search-intro">
-                  We check what will be there when you arrive, not just what is
-                  there now.
-                </p>
-              </>
+              <p className="search-intro">
+                We check what will be there when you arrive, not just what is
+                there now.
+              </p>
             )}
             <form
               onSubmit={(e) => {
@@ -1031,7 +1065,7 @@ export default function App() {
               }}
             >
               <div className="endpoints">
-                {endpointInput("origin", origin, setOrigin)}
+                {endpointInput("origin", origin)}
                 <button
                   className="swap"
                   type="button"
@@ -1039,11 +1073,12 @@ export default function App() {
                   onClick={() => {
                     setOrigin(destination);
                     setDestination(origin);
+                    showEndpointMap();
                   }}
                 >
                   <ArrowUpDown size={14} />
                 </button>
-                {endpointInput("destination", destination, setDestination)}
+                {endpointInput("destination", destination)}
               </div>
               <div className="trip-options">
                 <select
@@ -1238,6 +1273,15 @@ export default function App() {
                     min · limit {walk} min per end
                   </p>
                   <Timeline route={shownRoute} />
+                  <TripDirections
+                    state={directions}
+                    route={shownRoute}
+                    loadingPlan={loading}
+                    onOpen={() =>
+                      openDirections(routeOrigin, routeDestination, shownRoute)
+                    }
+                    onClose={closeDirections}
+                  />
                   {mode === "replay" && !revealed && (
                     <div className="check-answer">
                       <button

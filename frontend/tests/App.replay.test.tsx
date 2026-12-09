@@ -4,13 +4,24 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../src/App";
 import { markOnboardingSeen } from "../src/Onboarding";
-import type { Plan, Route, Snapshot, Station, Stop } from "../src/api";
+import type { Endpoint, Plan, Route, Snapshot, Station, Stop } from "../src/api";
 import type { Attempt, Outcome } from "../src/reveal";
+
+const { renderMap } = vi.hoisted(() => ({
+  renderMap: vi.fn(
+    (_props: {
+      origin: Endpoint;
+      destination: Endpoint;
+      route: Route | null;
+      focusEndpoints?: boolean;
+    }) => null,
+  ),
+}));
 
 vi.mock("../src/BaseMap", () => ({ default: () => null }));
 vi.mock("../src/Map", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/Map")>()),
-  default: () => null,
+  default: renderMap,
 }));
 
 const decisionTime = "2021-07-20T08:06:00-05:00";
@@ -28,7 +39,10 @@ const station = (id: string, name: string): Station => ({
 });
 const pickup = station("chicago:14", "Pickup Station");
 const recommendedDock = station("chicago:21", "Recommended Dock");
-const alternativeDock = station("chicago:29", "Alternative Dock");
+const alternativeDock = {
+  ...station("chicago:29", "Alternative Dock"),
+  lon: -87.62,
+};
 const stations = [pickup, recommendedDock, alternativeDock];
 const stop = (s: Station, walk_minutes: number): Stop => ({
   ...s,
@@ -90,13 +104,20 @@ function outcomeResponse({ attempts }: PendingReveal) {
   return Response.json({ outcomes, warning: "" });
 }
 
-describe("checking Replay routes", () => {
+describe("trip planner interactions", () => {
   let root: Root;
   let container: HTMLDivElement;
   let requests: PendingReveal[];
+  let streetRequests: {
+    body: unknown;
+    signal: AbortSignal;
+    resolve: (response: Response) => void;
+  }[];
 
-  beforeEach(async () => {
+  beforeEach(() => {
     requests = [];
+    streetRequests = [];
+    renderMap.mockClear();
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.stubGlobal("matchMedia", () => ({
       matches: false,
@@ -135,13 +156,19 @@ describe("checking Replay routes", () => {
           requests.push({ attempts, resolve }),
         );
       }
+      if (path === "/api/directions") {
+        return new Promise<Response>((resolve) =>
+          streetRequests.push({
+            body: JSON.parse(init?.body as string),
+            signal: init!.signal!,
+            resolve,
+          }),
+        );
+      }
       throw new Error(`Unexpected request: ${path}`);
     });
     markOnboardingSeen();
     container = document.body.appendChild(document.createElement("div"));
-    root = createRoot(container);
-    await act(async () => root.render(<App />));
-    await click(button("Find my ride")!);
   });
 
   afterEach(async () => {
@@ -162,6 +189,55 @@ describe("checking Replay routes", () => {
   const checkButton = () => button(/Check(?:ing)? the 2021 records/);
   const verdict = () => container.querySelector(".what-happened")?.textContent;
   const click = (el: HTMLButtonElement) => act(async () => el.click());
+  async function openPlanner() {
+    root = createRoot(container);
+    await act(async () => root.render(<App />));
+  }
+
+  it("previews both current endpoints after each phone edit, before planning a ride", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(max-width: 580px)",
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    await openPlanner();
+
+    const from = container.querySelector<HTMLSelectElement>("#origin")!;
+    const to = container.querySelector<HTMLSelectElement>("#destination")!;
+    const map = container.querySelector<HTMLElement>(".map-panel")!;
+    map.scrollIntoView = vi.fn();
+    const select = (field: HTMLSelectElement, id: string) =>
+      act(async () => {
+        field.value = id;
+        field.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    const expectPreview = (origin: string, destination: string) => {
+      expect(renderMap.mock.lastCall?.[0]).toMatchObject({
+        origin,
+        destination,
+        route: null,
+        focusEndpoints: true,
+      });
+    };
+
+    expect(from.value).toBe(pickup.id);
+    expect(to.value).toBe(recommendedDock.id);
+    expect(button("Expand map")).toBeUndefined();
+    expectPreview(pickup.id, recommendedDock.id);
+
+    await select(from, alternativeDock.id);
+    expectPreview(alternativeDock.id, recommendedDock.id);
+
+    await select(to, pickup.id);
+    expectPreview(alternativeDock.id, pickup.id);
+    expect(map.scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  async function openReplayPlan() {
+    await openPlanner();
+    await click(button("Find my ride")!);
+  }
+
   const finish = (...pending: PendingReveal[]) =>
     act(async () => {
       for (const request of pending) request.resolve(outcomeResponse(request));
@@ -200,6 +276,7 @@ describe("checking Replay routes", () => {
   }
 
   it("ignores a delayed result after switching and can check the alternative independently", async () => {
+    await openReplayPlan();
     await startRecommendedCheck();
     await selectAlternative();
     await finish(requests[0]);
@@ -210,6 +287,7 @@ describe("checking Replay routes", () => {
   });
 
   it("can check the alternative immediately and keeps its result when the old result arrives last", async () => {
+    await openReplayPlan();
     await startRecommendedCheck();
     await selectAlternative();
     await startAlternativeCheck();
@@ -220,6 +298,7 @@ describe("checking Replay routes", () => {
   });
 
   it("keeps the current check pending when the old request fails", async () => {
+    await openReplayPlan();
     await startRecommendedCheck();
     await selectAlternative();
     await startAlternativeCheck();
@@ -238,11 +317,82 @@ describe("checking Replay routes", () => {
   });
 
   it("shows the result and counts-only comparison when the rider stays on the recommended route", async () => {
+    await openReplayPlan();
     await startRecommendedCheck();
     await click(button("Recommended")!);
     expect(checkButton()?.disabled).toBe(true);
     await finish(requests[0]);
     expect(verdict()).toContain("This plan would have failed");
     expect(verdict()).toContain("A counts-only app picks the same stations.");
+  });
+
+  it("requests street directions for the chosen dock and the original final destination", async () => {
+    await openReplayPlan();
+    await selectAlternative();
+    expect(streetRequests).toHaveLength(0);
+    await click(button("View directions")!);
+    expect(streetRequests[0].body).toEqual({
+      origin: pickup.id,
+      destination: recommendedDock.id,
+      pickup: { lat: pickup.lat, lon: pickup.lon },
+      dropoff: { lat: alternativeDock.lat, lon: alternativeDock.lon },
+    });
+    await act(async () => {
+      streetRequests[0].resolve(
+        Response.json({
+          legs: [
+            { phase: "pickup_walk", meters: 0, shape: [], steps: [] },
+            {
+              phase: "ride",
+              meters: 650,
+              shape: [],
+              steps: [
+                { instruction: "Turn left onto the bike path.", meters: 30 },
+              ],
+            },
+            {
+              phase: "destination_walk",
+              meters: 150,
+              shape: [],
+              steps: [{ instruction: "Walk to the destination.", meters: 150 }],
+            },
+          ],
+        }),
+      );
+    });
+    const legs = container.querySelector(".directions-legs")!;
+    expect(
+      [...legs.querySelectorAll("summary span")].map(
+        (node) => node.textContent,
+      ),
+    ).toEqual([
+      "Walk to Pickup Station",
+      "Ride to Alternative Dock",
+      "Walk to your destination",
+    ]);
+    expect(legs.textContent).toContain("Turn left onto the bike path.");
+    expect(checkButton()?.disabled).toBe(false);
+    await click(button("Hide directions")!);
+    expect(container.querySelector(".directions-legs")).toBeNull();
+  });
+
+  it("clears pending directions when switching routes and supports retrying a failure", async () => {
+    await openReplayPlan();
+    await click(button("View directions")!);
+    await selectAlternative();
+    expect(streetRequests[0].signal.aborted).toBe(true);
+    await act(async () =>
+      streetRequests[0].resolve(Response.json({}, { status: 502 })),
+    );
+    expect(container.querySelector(".trip-directions [role=alert]")).toBeNull();
+    await click(button("View directions")!);
+    await act(async () =>
+      streetRequests[1].resolve(Response.json({}, { status: 502 })),
+    );
+    expect(
+      container.querySelector(".trip-directions [role=alert]")?.textContent,
+    ).toContain("unavailable");
+    await click(button("Try again")!);
+    expect(streetRequests).toHaveLength(3);
   });
 });
