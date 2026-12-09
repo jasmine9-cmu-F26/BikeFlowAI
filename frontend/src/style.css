@@ -1236,6 +1236,18 @@ h1 > span {
   }
 }
 @media (max-width: 580px) {
+  html {
+    overscroll-behavior-y: none;
+  }
+  .app-shell {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
+    overflow: clip;
+  }
   .topbar {
     height: 68px;
     padding: 0 20px;
@@ -1252,6 +1264,7 @@ h1 > span {
   .workspace {
     display: flex;
     flex-direction: column;
+    min-height: 0;
   }
   .planner-panel {
     padding: 25px 22px;
@@ -1279,8 +1292,10 @@ h1 > span {
     margin-top: 18px;
   }
   .map-panel {
-    height: 440px;
-    min-height: 440px;
+    flex: 0 0 auto;
+    height: min(55%, clamp(220px, 45vh, 440px));
+    height: min(55%, clamp(220px, 45dvh, 440px));
+    min-height: 0;
     order: 2;
   }
   .results-panel {
@@ -1840,13 +1855,18 @@ h1 > span {
   margin-top: 0;
   border-top: 1px solid #e6eae6;
 }
-.search-card h1 {
+.trip-heading {
   font:
     700 22px/1.2 "DM Sans",
     sans-serif;
   letter-spacing: -0.5px;
   margin: 0 0 6px;
+  padding: 20px 22px 0;
   color: #1f4233;
+}
+.trip-column > .trip-heading + .search-card {
+  padding-top: 0;
+  border-top: 0;
 }
 .search-intro {
   font-size: 13px;
@@ -2276,6 +2296,27 @@ h1 > span {
   }
 }
 @media (max-width: 580px) {
+  .trip-column {
+    flex: 1 1 0;
+    min-height: 0;
+    padding: 0;
+    overflow-y: auto;
+    overscroll-behavior-y: none;
+    scrollbar-width: thin;
+    scroll-padding-top: 52px;
+  }
+  .trip-heading {
+    position: sticky;
+    z-index: 1;
+    top: 0;
+    margin-bottom: 0;
+    padding: 14px 22px 10px;
+    background: #fff;
+    border-bottom: 1px solid #e6eae6;
+  }
+  .trip-column > .trip-heading + .search-card {
+    padding-top: 8px;
+  }
   .settings-pop {
     left: 12px;
     right: 12px;
@@ -2625,6 +2666,23 @@ nav a:hover,
     border-left: 0;
   }
 }
+@media (max-width: 580px) {
+  .site-footer {
+    position: relative;
+  }
+  .site-footer .data-sources {
+    position: static;
+  }
+  .site-footer .data-pop {
+    left: auto;
+    right: 16px;
+    bottom: calc(100% + 6px);
+    max-height: 60vh;
+    max-height: 60dvh;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+  }
+}
 
 /* Technical details: one more fold inside "Why this route?". */
 .fold .diagnostics summary {
@@ -2676,6 +2734,53 @@ nav a:hover,
 }
 .trip-pin.has-warn .pin-label {
   border-color: #e3c29f;
+}
+
+.trip-directions {
+  margin: 16px 0;
+}
+.trip-directions > p,
+.trip-directions [role="alert"] {
+  margin: 8px 0;
+}
+.directions-legs {
+  margin: 10px 0 6px;
+  border-top: 1px solid var(--line);
+}
+.directions-legs details {
+  border-bottom: 1px solid var(--line);
+  padding: 9px 0;
+}
+.directions-legs summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--green);
+}
+.directions-legs summary > span {
+  margin-right: 6px;
+}
+.directions-legs ol {
+  margin: 8px 0 0;
+  padding-left: 22px;
+  font-size: 13px;
+}
+.directions-legs li + li {
+  margin-top: 6px;
+}
+.directions-legs li small {
+  margin-left: 6px;
+}
+.directions-legs small,
+.directions-credit {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-weight: 400;
+}
+.directions-legs small {
+  white-space: nowrap;
+}
+.directions-legs details > p {
+  margin: 5px 0 0;
 }
 
 /* The check: a verdict first, then the stop that decided it. */

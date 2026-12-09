@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from .core import APP_LAM, RISK, Planner, distance, horizon
+from .directions import DirectionsUnavailable, trip_directions
 from .providers import Providers, ZONE, local_time
 
 logger = logging.getLogger("bikeflow.requests")
@@ -61,6 +62,14 @@ class PlanRequest(BaseModel):
 class ReplanRequest(PlanRequest):
     failed_station_ids: list[str] = Field(default_factory=list, max_length=6)
     phase: Literal["pickup", "return"] = "pickup"
+
+
+class DirectionsRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    origin: str | Point
+    destination: str | Point
+    pickup: Point | None = None
+    dropoff: Point
 
 
 class Attempt(BaseModel):
@@ -336,6 +345,22 @@ def plan(req: PlanRequest):
 @app.post("/replan")
 def replan(req: ReplanRequest):
     return execute(req, True)
+
+
+@app.post('/directions')
+def directions(req: DirectionsRequest):
+    points = {}
+    for field, value in req:
+        if value is None:
+            continue
+        try:
+            points[field] = planner.endpoint(value.model_dump() if isinstance(value, Point) else value)
+        except ValueError as exc:
+            error(field, str(exc))
+    try:
+        return dict(legs=trip_directions(**points))
+    except DirectionsUnavailable:
+        raise HTTPException(502, detail=dict(error='Street directions are unavailable. Try again.')) from None
 
 
 @app.post("/replay/reveal")

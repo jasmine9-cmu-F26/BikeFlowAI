@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ReactNode } from "react";
 import type { Route, Station } from "../src/api";
+import type { DirectionLeg } from "../src/TripDirections";
 
 // Capture the options passed to Leaflet: decorative layers must never
 // participate in hit testing above the station markers.
@@ -13,7 +14,10 @@ const layers = vi.hoisted(() => ({
   popups: [] as any[],
   events: null as any,
 }));
-vi.mock("leaflet", () => ({ divIcon: (options: any) => options }));
+vi.mock("leaflet", () => ({
+  Browser: { any3d: true },
+  divIcon: (options: any) => options,
+}));
 // The vector basemap needs WebGL; markup tests only care about the layers above it.
 vi.mock("../src/BaseMap", () => ({ default: () => null }));
 vi.mock("react-leaflet", () => ({
@@ -103,6 +107,7 @@ function reset() {
 function render(
   selecting: "origin" | "destination" | null = null,
   currentRoute: Route | null = route,
+  directions?: DirectionLeg[],
 ) {
   const onStation = vi.fn(),
     onPick = vi.fn(),
@@ -111,6 +116,7 @@ function render(
     <RideMap
       stations={[station, destination, bystander]}
       route={currentRoute}
+      directions={directions}
       origin={station.id}
       destination={destination.id}
       walkLimit={5}
@@ -129,6 +135,36 @@ const pin = (kind: string) =>
 
 describe("station map interaction", () => {
   beforeEach(reset);
+
+  it("draws the street shapes using existing ride and walk styles", () => {
+    const ride: DirectionLeg = {
+      phase: "ride",
+      meters: 650,
+      steps: [],
+      shape: [
+        [41.858, -87.651],
+        [41.865, -87.647],
+        [41.877, -87.651],
+      ],
+    };
+    const walk: DirectionLeg = {
+      phase: "destination_walk",
+      meters: 150,
+      steps: [],
+      shape: [
+        [41.877, -87.651],
+        [41.88, -87.651],
+      ],
+    };
+    render(null, route, [ride, walk]);
+    expect(layers.lines.map((line) => line.positions)).toEqual([
+      ride.shape,
+      walk.shape,
+    ]);
+    expect(layers.lines[0].pathOptions.dashArray).toBeUndefined();
+    expect(layers.lines[1].pathOptions.dashArray).toBeDefined();
+    expect(layers.lines.every((line) => line.interactive === false)).toBe(true);
+  });
 
   it("keeps route lines and endpoint marks out of hit testing", () => {
     render();
@@ -608,10 +644,15 @@ describe("refitting the view", () => {
     return {
       _animatingZoom: animating,
       fitBounds: vi.fn(),
+      flyToBounds: vi.fn(),
       once: vi.fn((event: string, fn: () => void) => {
         handlers[event] = fn;
       }),
-      fire: (event: string) => handlers[event]?.(),
+      fire: (event: string) => {
+        const handler = handlers[event];
+        delete handlers[event];
+        handler?.();
+      },
     };
   };
 
@@ -627,7 +668,38 @@ describe("refitting the view", () => {
     fitWhenIdle(map as any, [[41.9, -87.6]], {});
     expect(map.fitBounds).not.toHaveBeenCalled();
     map._animatingZoom = false;
-    map.fire("zoomend");
+    map.fire("moveend");
     expect(map.fitBounds).toHaveBeenCalledTimes(1);
+  });
+
+  it("finishes an endpoint flight before framing a route that arrives mid-flight", () => {
+    const map = fakeMap(false);
+    const endpoints = tripBounds([], [station, destination]);
+    const routeFrame = tripBounds([route], [bystander]);
+    fitWhenIdle(map as any, endpoints, { maxZoom: 18 }, true);
+    fitWhenIdle(map as any, routeFrame, { maxZoom: 15 });
+
+    expect(map.flyToBounds).toHaveBeenCalledWith(endpoints, {
+      maxZoom: 18,
+      animate: true,
+      duration: 0.65,
+    });
+    expect(map.fitBounds).not.toHaveBeenCalled();
+    map.fire("moveend");
+    expect(map.fitBounds).toHaveBeenCalledExactlyOnceWith(routeFrame, { maxZoom: 15 });
+  });
+
+  it("replaces the flight and drops a queued fit when another endpoint is chosen", () => {
+    const map = fakeMap(false);
+    const first = tripBounds([], [station, destination]);
+    const latest = tripBounds([], [station, bystander]);
+    fitWhenIdle(map as any, first, {}, true);
+    fitWhenIdle(map as any, first, {});
+    fitWhenIdle(map as any, latest, {}, true);
+
+    expect(map.flyToBounds).toHaveBeenCalledTimes(2);
+    expect(map.flyToBounds).toHaveBeenLastCalledWith(latest, expect.anything());
+    map.fire("moveend");
+    expect(map.fitBounds).not.toHaveBeenCalled();
   });
 });

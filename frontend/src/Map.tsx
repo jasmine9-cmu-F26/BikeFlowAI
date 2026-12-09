@@ -8,7 +8,7 @@ import {
   useMap,
   useMapEvents,
 } from "react-leaflet";
-import { divIcon } from "leaflet";
+import { Browser, divIcon } from "leaflet";
 import { labelSide, type LabelSide } from "./labelSide";
 import type {
   FitBoundsOptions,
@@ -16,6 +16,7 @@ import type {
   Map as LeafletMap,
 } from "leaflet";
 import type { Endpoint, Route, Station, Point } from "./api";
+import type { DirectionLeg } from "./TripDirections";
 import { outcomeNote, type Against, type Outcome } from "./reveal";
 export type MapLayer = "bike" | "dock";
 import { RISK_HORIZON, RISK_THRESHOLD } from "./risk";
@@ -265,27 +266,44 @@ export function framePoints(
   );
   return tripBounds(routes, [start, end, ...nearby]);
 }
-// Leaflet drops a fitBounds that arrives while a zoom animation is running
-// (Map._tryAnimatedZoom returns early), which left the view on the previous
-// trip when a new plan landed right after the station snapshot. Wait for the
-// zoom to end and apply only the latest request.
-const pendingFit = new WeakMap<LeafletMap, () => void>();
+// A route can arrive during an endpoint flight. Wait until the camera settles
+// to frame it. A new endpoint edit can replace the flight from its current view.
+const pendingFit = new WeakMap<LeafletMap, { next?: () => void }>();
+function fitAfterMove(map: LeafletMap) {
+  const waiting = pendingFit.get(map);
+  if (waiting) return waiting;
+  const pending: { next?: () => void } = {};
+  pendingFit.set(map, pending);
+  map.once("moveend", () => {
+    pendingFit.delete(map);
+    pending.next?.();
+  });
+  return pending;
+}
+
 export function fitWhenIdle(
   map: LeafletMap,
   points: LatLngBoundsExpression,
   options: FitBoundsOptions,
+  fly = false,
 ) {
-  const fit = () => map.fitBounds(points, options);
-  if (!(map as unknown as { _animatingZoom?: boolean })._animatingZoom)
-    return void fit();
-  const waiting = pendingFit.has(map);
-  pendingFit.set(map, fit);
-  if (!waiting)
-    map.once("zoomend", () => {
-      const latest = pendingFit.get(map);
-      pendingFit.delete(map);
-      latest?.();
-    });
+  const animate = fly && Browser.any3d;
+  const fit = () => {
+    if (!animate) {
+      map.fitBounds(points, options);
+      return;
+    }
+    map.flyToBounds(points, { ...options, animate: true, duration: 0.65 });
+    fitAfterMove(map).next = undefined;
+  };
+  // Leaflet ignores a new view during its own zoom transition. Wait for it
+  // to finish, or defer a route fit until the current endpoint flight ends.
+  const zooming = (map as unknown as { _animatingZoom?: boolean })._animatingZoom;
+  if (zooming || (pendingFit.has(map) && !animate)) {
+    fitAfterMove(map).next = fit;
+  } else {
+    fit();
+  }
 }
 type Props = {
   layer?: MapLayer;
@@ -293,12 +311,16 @@ type Props = {
   // The walking limit the shown plan used; stations beyond it are greyed.
   walkLimit?: number;
   stations: Station[];
+  endpointStations?: Pick<Station, "id" | "lat" | "lon">[];
   route: Route | null;
+  directions?: DirectionLeg[];
   // Routes the view should frame; defaults to the shown route. Framing all of
   // a plan's options keeps the map still while one of them is previewed.
   frame?: Route[];
   origin: Endpoint;
   destination: Endpoint;
+  focusEndpoints?: boolean;
+  animateEndpointChange?: boolean;
   selecting: "origin" | "destination" | null;
   onPick: (p: Point) => void;
   onStation: (s: Station) => void;
@@ -317,12 +339,27 @@ type Props = {
   // Width in px of a panel floating over the map's left edge; fits keep clear of it.
   inset?: number;
 };
+
+function locateEndpoint(
+  value: Endpoint,
+  stations: Props["stations"],
+  fallback: Props["endpointStations"],
+) {
+  return typeof value === "string"
+    ? stations.find((s) => s.id === value) ?? fallback?.find((s) => s.id === value)
+    : value;
+}
+
 function Interaction({
   stations,
+  endpointStations,
   route,
   origin,
   destination,
+  focusEndpoints,
+  animateEndpointChange,
   frame,
+  directions,
   walkLimit,
   selecting,
   onPick,
@@ -336,44 +373,77 @@ function Interaction({
       else onBackground?.();
     },
   });
-  // Frame the whole trip, endpoints included, clear of the top chips. Keyed on
-  // the points themselves, so a re-render that shows another route inside the
-  // same frame leaves the view alone.
+  // Frame the current inputs while editing, or the trip once it is planned.
+  // Key the fit on the points so changing alternatives can keep the same view.
   const ends = [origin, destination].map((v) =>
-    typeof v === "string" ? stations.find((s) => s.id === v) : v,
+    locateEndpoint(v, stations, endpointStations),
   );
   const routes = frame?.length ? frame : route ? [route] : [];
-  const points = routes.length
-    ? framePoints(routes, ends, stations, walkLimit)
-    : [];
+  const frameEndpoints = focusEndpoints && ends.every(Boolean);
+  const points =
+    frameEndpoints
+      ? tripBounds([], ends)
+      : routes.length
+        ? [
+            ...framePoints(routes, ends, stations, walkLimit),
+            ...(directions ?? []).flatMap((leg) => leg.shape),
+          ]
+        : [];
   const key = JSON.stringify(points);
+  // A station refresh should not restart a flight to the same endpoints.
+  const stationCount = frameEndpoints ? 0 : stations.length;
   useEffect(() => {
-    if (points.length)
-      fitWhenIdle(map, points as LatLngBoundsExpression, {
-        paddingTopLeft: [inset + 60, 80],
-        paddingBottomRight: [70, 50],
-        maxZoom: 15,
-      });
-    else if (stations.length)
-      fitWhenIdle(
-        map,
-        stations.map((s) => [s.lat, s.lon]) as LatLngBoundsExpression,
-        {
-          paddingTopLeft: [inset + 35, 60],
-          paddingBottomRight: [35, 35],
-          maxZoom: 13,
-        },
-      );
-  }, [key, stations.length, map, inset]);
+    if (!focusEndpoints) return;
+    const { zoomSnap } = map.options;
+    map.options.zoomSnap = 0.25;
+    return () => {
+      map.options.zoomSnap = zoomSnap;
+    };
+  }, [map, focusEndpoints]);
+  useEffect(() => {
+    const fly =
+      frameEndpoints &&
+      animateEndpointChange &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const fit = (animate = false) => {
+      if (points.length)
+        fitWhenIdle(
+          map,
+          points as LatLngBoundsExpression,
+          {
+            paddingTopLeft: focusEndpoints ? [26, 64] : [inset + 60, 80],
+            paddingBottomRight: focusEndpoints ? [90, 28] : [70, 50],
+            maxZoom: focusEndpoints ? 18 : 15,
+            animate: focusEndpoints ? false : undefined,
+          },
+          animate,
+        );
+      else if (stations.length)
+        fitWhenIdle(
+          map,
+          stations.map((s) => [s.lat, s.lon]) as LatLngBoundsExpression,
+          {
+            paddingTopLeft: [inset + 35, 60],
+            paddingBottomRight: [35, 35],
+            maxZoom: 13,
+          },
+        );
+    };
+    fit(fly);
+    if (!focusEndpoints) return;
+    const refit = () => fit();
+    map.on("resize", refit);
+    return () => {
+      map.off("resize", refit);
+    };
+  }, [key, stationCount, map, inset, focusEndpoints, animateEndpointChange, frameEndpoints]);
   return null;
 }
 export default function RideMap(props: Props) {
   const { stations, route, origin, destination, selecting, onStation } = props;
   const layer = props.layer ?? "bike";
-  const locate = (v: Endpoint) =>
-    typeof v === "string" ? stations.find((s) => s.id === v) : v;
-  const a = locate(origin),
-    b = locate(destination);
+  const a = locateEndpoint(origin, stations, props.endpointStations);
+  const b = locateEndpoint(destination, stations, props.endpointStations);
   const click = (s: Station) => () => {
     if (selecting) props.onPick({ lat: s.lat, lon: s.lon });
     else onStation(s);
@@ -462,7 +532,17 @@ export default function RideMap(props: Props) {
             />
           );
         })}
-      {route && (
+      {props.directions
+        ?.filter((leg) => leg.shape.length > 1)
+        .map((leg) => (
+          <Polyline
+            key={leg.phase}
+            interactive={false}
+            positions={leg.shape}
+            pathOptions={leg.phase === "ride" ? RIDE_LINE : WALK_LINE}
+          />
+        ))}
+      {route && !props.directions && (
         <>
           {route.pickup && a && (
             <Polyline
@@ -512,7 +592,7 @@ export default function RideMap(props: Props) {
           p={a}
           onStation={isStation(a)}
           note={props.notes?.start}
-          side={sideAt(a)}
+          side={props.focusEndpoints && b && samePlace(a, b) ? "left" : sideAt(a)}
         />
       )}
       {b && !endAtReturn && !b1At(b) && (
