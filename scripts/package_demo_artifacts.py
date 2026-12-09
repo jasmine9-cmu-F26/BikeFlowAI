@@ -32,7 +32,9 @@ def main():
     extra = {}
     if args.conditioned_policy:
         meta = json.loads(args.conditioned_policy.with_suffix('.json').read_text(encoding='utf-8'))
-        if not meta.get('conditioned') or meta.get('observation_size') != 33:
+        # 9 features per candidate station + 4 shared + 2 condition inputs; 3 or 5 stations.
+        slots = meta.get('candidate_limit', 3)
+        if not meta.get('conditioned') or slots not in (3, 5) or meta.get('observation_size') != slots * 9 + 6:
             parser.error('--conditioned-policy must be trained with train_ppo.py --conditioned')
         extra = {CONDITIONED[0]: args.conditioned_policy.read_bytes(),
                  CONDITIONED[1]: args.conditioned_policy.with_suffix('.json').read_bytes()}

@@ -20,7 +20,7 @@ is the most common way to misread a result.
 | Path | Data | Model | Used for |
 |---|---|---|---|
 | Offline | `train`, `tune`, `calibration`, `test` Parquet splits under the external data root | Trains LightGBM and PPO | Every number in `reports/` |
-| Replay (demo default) | The two `tune` weeks bundled in `artifacts/m3-demo-v3.zip` | `forecaster_v0_m3`, PPO optional | The story buttons; outcomes can be checked against 2021 records |
+| Replay (demo default) | The two `tune` weeks bundled in `artifacts/m3-demo-v4.zip` | `forecaster_v0_m3`, PPO optional | The story buttons; outcomes can be checked against 2021 records |
 | Live | Official Divvy GBFS, cached in memory | The same LightGBM trees, with the sigmoid refit on 2026 data | "Right now" |
 
 Replay is pinned to 2021-07-12 through 2021-07-25. `backend/providers.py:106` reports that
@@ -67,8 +67,8 @@ backend/main.py:141  execute()
       a replan request also marks every station in failed_station_ids unusable
       |
 backend/core.py:80  Planner.plan()
-      candidates() ranks the nearest three stations per end within the walking limit
-      pickup 3 x dropoff 3 x wait {0, 10, 20} minutes, scored one pair at a time
+      candidates() ranks the nearest five stations per end within the walking limit
+      pickup 5 x dropoff 5 x wait {0, 10, 20} minutes, scored one pair at a time
       drop a pair whose ride is slower than walking straight there
       drop a pair that does not fit the 60-minute forecast window
       sort, then return a primary plan and up to two alternatives
@@ -116,7 +116,7 @@ Any failure leaves `models = {}` and appends to `errors`; the service stays up a
 degrades (see the fallback chain). It never trains and never raises at import time.
 
 The demo bundle is verified separately: `backend/artifacts.py` compares the zip's SHA-256
-against `artifacts/m3-demo-v3.json`, extracts into `.local/data/`, and refuses to reuse an
+against `artifacts/m3-demo-v4.json`, extracts into `.local/data/`, and refuses to reuse an
 incomplete cache.
 
 The version string is `manifest.json`'s `version` field. It travels to

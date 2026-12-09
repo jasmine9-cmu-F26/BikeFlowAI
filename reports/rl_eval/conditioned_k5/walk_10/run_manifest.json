@@ -1,0 +1,26 @@
+{
+  "split": "tune",
+  "requests": "grid",
+  "demand_scale": 5.0,
+  "request_seed": 0,
+  "n_requests": 20071,
+  "lam": 0.02,
+  "mu": 0.01,
+  "c": 0.5,
+  "f": 0.1,
+  "walk_limit_minutes": 10.0,
+  "bootstrap": 1000,
+  "seed": 0,
+  "test_opened": false,
+  "candidate_limit": 5,
+  "rl_models": {
+    "RL_seed0": "/Users/y65ng/Developer/_school/cmu/18668-dse/BikeFlowAI-data/divvy/chicago_historical_2021_sample/models/rl_conditioned_k5/seed0/ppo.zip",
+    "RL_seed1": "/Users/y65ng/Developer/_school/cmu/18668-dse/BikeFlowAI-data/divvy/chicago_historical_2021_sample/models/rl_conditioned_k5/seed1/ppo.zip",
+    "RL_seed2": "/Users/y65ng/Developer/_school/cmu/18668-dse/BikeFlowAI-data/divvy/chicago_historical_2021_sample/models/rl_conditioned_k5/seed2/ppo.zip"
+  },
+  "rl_conditioned": [
+    "RL_seed0",
+    "RL_seed1",
+    "RL_seed2"
+  ]
+}
