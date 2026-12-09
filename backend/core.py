@@ -13,6 +13,10 @@ HORIZONS = (10, 20, 30, 40, 50, 60)
 # penalty per failed attempt (scripts/rl/policies.py, reports/rl_eval/conditioned_f0.1).
 APP_LAM, APP_MU, APP_C, APP_F = .02, .01, .5, .1
 RISK = 1 + APP_C + APP_F  # a slot's expected value is 1 - RISK * p_fail - lam * walk
+# Stations considered per endpoint. Five matches the frozen August evaluation
+# (reports/rl_eval/candidate_limits). PPO sees the nearest Policy.slots() of them,
+# the count its manifest says it was trained on.
+CANDIDATE_LIMIT = 5
 
 
 def registry():
@@ -65,7 +69,7 @@ class Planner:
             walk = distance(point, st) / 1.3 / 60
             if state and state.get(phase, False) and walk <= limit + 1e-9:
                 out.append(dict(**st, walk_minutes=walk))
-        return sorted(out, key=lambda s: (s['walk_minutes'], s['id']))[:3]
+        return sorted(out, key=lambda s: (s['walk_minutes'], s['id']))[:CANDIDATE_LIMIT]
 
     @staticmethod
     def probability(state, h, phase, method):
@@ -115,9 +119,10 @@ class Planner:
                     raise ValueError('RL current-action serving requires a station origin and departure at the decision grid time')
                 if request.get('failed_station_ids'):
                     raise ValueError('Failure-state slot history is not available in this request; using greedy replanning')
-                slots = self.policy_slots(pickups, states, 'pickup')
+                n = policy.slots()
+                slots = self.policy_slots(pickups[:n], states, 'pickup')
                 action = policy.choose(slots, request['walk_limit_minutes'])
-                if action == 3:
+                if action == n:
                     # Recommend one bounded wait and ask for a fresh decision afterwards;
                     # do not run the policy on imagined future feature rows.
                     rl_wait = 10

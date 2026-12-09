@@ -265,8 +265,11 @@ def return_replan(values, snap):
                 raise ValueError(
                     "Failure-state PPO requires original slot history; using greedy replanning"
                 )
-            action = app.state.providers.policy.choose(
-                planner.policy_slots(candidates, states, "return", source),
+            policy = app.state.providers.policy
+            action = policy.choose(
+                planner.policy_slots(
+                    candidates[: policy.slots()], states, "return", source
+                ),
                 values["walk_limit_minutes"],
                 phase="return",
             )
