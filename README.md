@@ -6,6 +6,8 @@ Divvy / Chicago trip planning with predicted pickup/return availability and back
 
 Start with [system architecture](docs/architecture.md) for the components, the request path and the fallback chain, and [team contributions](CONTRIBUTIONS.md) for who built what. `AI_USAGE.md` records the external resources and how AI tools were used.
 
+The four planning methods have been compared on the held-out August 2021 weeks. [Final offline Replay evaluation](#final-offline-replay-evaluation)
+
 ## Run the application
 
 The repository now includes a **5.9 MB real demo bundle** (`artifacts/m3-demo-v3.zip`): calibrated LightGBM weights, B2 rates, PPO weights and 32-station tune replay features/labels. No separate dataset download or local data-path configuration is needed. After installing `backend/requirements-demo.txt` into `.venv` and running `npm ci` in `frontend`, run `./scripts/start_demo.ps1` on Windows; on macOS/Linux run `make demo-setup` once and then `make demo` (stop with `make demo-stop`). Open **http://127.0.0.1:3000**; a ready model selects Replay at **July 20, 2021, 08:06 Chicago time**. For PPO choose a station origin, departure at the replay clock and a 5, 10 or 15-minute walk limit (one [preference-conditioned policy](reports/rl_eval/conditioned/README.md) serves all three). The lighter `backend/requirements.txt` supports B1/B2/B3 without the optional PPO runtime. Docker Compose also includes the bundle; set `BIKEFLOW_INSTALL_PPO=true` in `.env` to include PPO in its image. See [startup and verification](docs/app_demo.md) and [bundle contents/provenance](artifacts/README.md).
@@ -105,7 +107,7 @@ Google v2 health is active: the user-supplied initial report shows 2/2 scheduled
 
 ## Forecaster (tune split, calibration and test held back)
 
-[Forecaster results](reports/forecaster_m3/README.md): LightGBM + sigmoid calibration predicts bike/dock unavailability at 10–60 minutes from the audited causal features. On the **tune** split (calibration/test untouched), Brier is **34% (bike) / 30% (dock)** lower than the better of B1/B2, meeting the proposal's 10% goal at every horizon, and **~10%** lower than a stronger calibrated-persistence baseline (B1-cal); 95% day-block bootstrap intervals exclude zero at every horizon. ECE is ≤2.3 pp. Forward-chaining train-pool probabilities for RL, a replay demo, and a FastAPI `/health` + `/forecast` wrapper with LightGBM → B2 → unavailable fallbacks are in `scripts/model/`. Reproduce with `make train`, `make forward`, `make replay-demo` (set `DATA_ROOT`). B3/RL planning is in the next section.
+[Forecaster results](reports/forecaster_m3/README.md): LightGBM + sigmoid calibration predicts bike/dock unavailability at 10–60 minutes from the audited causal features. In the M3 **tune** evaluation, Brier is **34% (bike) / 30% (dock)** lower than the better of B1/B2, meeting the proposal's 10% goal at every horizon, and **~10%** lower than a stronger calibrated-persistence baseline (B1-cal); 95% day-block bootstrap intervals exclude zero at every horizon. ECE is ≤2.3 pp. Forward-chaining train-pool probabilities for RL, a replay demo, and a FastAPI `/health` + `/forecast` wrapper with LightGBM → B2 → unavailable fallbacks are in `scripts/model/`. Reproduce with `make train`, `make forward`, `make replay-demo` (set `DATA_ROOT`). B3/RL planning is in the next section.
 
 ## Replay, greedy baselines and RL (preliminary, tune split)
 
@@ -119,6 +121,21 @@ On 20,071 grid requests over the 14 tune days (origin empty at arrival for 18.3%
 
 `make rl-sweep` repeats the comparison for λ from 0 to 0.32 with three PPO seeds each ([frontier](reports/rl_eval/lambda_sweep/frontier.png), [details](docs/rl_replay_design.md#λ-sweep)). B3's failure rate stays at 3.9% for every λ up to 0.08 while its walking falls from 6.4 to 1.2 minutes; at λ = 0.08 it walks as much as B1 and fails 21% less often (interval 14% to 27%), waiting 1.1 minutes more. RL beats B3 on mean reward when both use the same λ from 0.005 to 0.08, but its best points match B3 at λ = 0.08 rather than improving on it, so the preliminary evidence is that the forecaster carries the gain and PPO matches a well-tuned greedy rule. Completed-trip replay (`--requests trips`) is kept as a check on riders who would have succeeded anyway. The local UI and plan API are implemented with a separately versioned initial-pair adapter; see [application setup and boundaries](docs/app_demo.md). Evaluator results above do not measure this application adapter.
 
+
+## Final offline Replay evaluation
+
+On **July 12–25, 2021**, B3 used the same **20,071 replay requests** and a **10-minute walking limit** to compare up to three or five candidates at each end. Five candidates improved paired trip success by **0.58 percentage points** (95% CI +0.37 to +0.80). Riders walked 0.21 minutes more and waited 0.23 minutes less on average. Paired mean reward also increased, so the final evaluation used five candidates.
+
+The five-candidate MaskablePPO policy was trained on the training weeks, and the final forecaster's sigmoid calibrators were fit on the separate calibration split. With settings frozen, all four methods ran on the same **30,055 requests for August 9–29, 2021** (Chicago time). Requests were sampled from training-period demand and scored against audited historical station outcomes. The table summarizes requests with observable outcomes for each policy.
+
+| Method | Trip success | Mean walk (min) | Mean wait (min) |
+|---|---:|---:|---:|
+| B1 · Current counts | 96.22% | 1.33 | <0.01 |
+| B2 · Historical rates | 96.00% | 2.94 | 0.19 |
+| B3 · Forecast-based greedy | **96.86%** | 2.33 | 0.63 |
+| RL · MaskablePPO | 96.70% | **1.07** | 0.63 |
+
+On paired August requests, B3 improved trip success over B1 by **0.63 percentage points** (95% CI +0.38 to +0.86). Compared with B3, PPO reduced walking by **1.26 minutes** on average, with trip success **0.16 percentage points lower**. These figures measure the offline sequential Replay policies. [Experiment summary](https://github.com/jasmine9-cmu-F26/BikeFlowAI/pull/8) · [Reproduction commands](docs/rl_replay_design.md#july-candidate-study-and-august-final-evaluation)
 
 ## 2026 live-data validation
 
